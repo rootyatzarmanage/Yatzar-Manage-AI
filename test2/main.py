@@ -2,6 +2,14 @@
 Run:  uvicorn main:app --port 8000     then open http://localhost:8000
 Optional env: SERPAPI_KEY + PUBLIC_BASE_URL (ngrok URL) -> Google Lens reverse image search
               ANTHROPIC_API_KEY -> one cheap Haiku call, only if there is no text hint at all
+
+3D generation runs on the CPU by default (AI matting + multi-view silhouette carving), so it
+works on laptops without a CUDA GPU. Optional engines, tried in this order:
+  Hunyuan3D-2mv  -> HUNYUAN3D_ROOT=<Hunyuan3D-2 checkout> on a CUDA GPU
+                    (or HUNYUAN3D_ALLOW_CPU=1 to force it on CPU, minutes per model)
+  COLMAP         -> COLMAP_EXE=<colmap.exe> or colmap on PATH
+Tunables: HULL_RES (voxel grid, default 96), YATZAR_SEGMENTER=heuristic (skip AI matting),
+          REMBG_MODEL (matting model, default isnet-general-use).
 """
 import asyncio, base64, io, os, re, shutil, subprocess, sys, time, uuid
 from urllib.parse import urljoin
@@ -16,7 +24,7 @@ from PIL import Image
 from transformers import AutoImageProcessor, AutoModel, CLIPModel, CLIPProcessor
 import trimesh
 from skimage import measure
-from scipy.ndimage import binary_fill_holes, gaussian_filter
+from scipy.ndimage import binary_closing, binary_fill_holes, gaussian_filter, label
 
 try:
     from ddgs import DDGS
@@ -391,15 +399,37 @@ async def search(image: UploadFile = File(...), prompt: str = Form(""), product_
                          "tier": i["tier"], "angle": i.get("angle", "other")} for i in sel]}
 
 
-# ---------- 3D reconstruction pipeline (v0.6.1) ----------
+# ---------- 3D reconstruction pipeline (v0.7.0) ----------
 class Generate3DRequest(BaseModel):
     urls: list[str]
+    angles: list[str] = []          # optional CLIP angle label per url (front/back/side/...)
     product_id: str = ""
     prompt: str = ""
 
 
 JOBS: dict[str, dict] = {}
 _HUNYUAN_PIPELINE = None
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+
+# Camera poses implied by the angle labels produced by the image search stage.
+AZIMUTH = {"front": 0.0, "three-quarter": 45.0, "side": 90.0, "back": 180.0}
+ELEVATION = {"top": 90.0, "bottom": -90.0}
+
+
+def hunyuan_available() -> tuple[bool, str]:
+    """Report whether the AI engine can run here, with an actionable reason when it cannot."""
+    if _HUNYUAN_PIPELINE is not None:
+        return True, ""
+    repo = os.getenv("HUNYUAN3D_ROOT", "").strip().strip('"')
+    if DEVICE == "cuda":
+        return True, ""
+    if os.getenv("HUNYUAN3D_ALLOW_CPU", "").strip().lower() in ("1", "true", "yes"):
+        return True, ""
+    hint = "HUNYUAN3D_ROOT is not set" if not (repo and os.path.isdir(repo)) else f"HUNYUAN3D_ROOT={repo}"
+    return False, (
+        f"Hunyuan3D-2mv needs an NVIDIA CUDA GPU, but torch only sees '{DEVICE}' "
+        f"(torch {torch.__version__}); {hint}. Set HUNYUAN3D_ALLOW_CPU=1 to force it on CPU (minutes per model)."
+    )
 
 
 def get_hunyuan_pipeline(log_cb):
@@ -407,6 +437,9 @@ def get_hunyuan_pipeline(log_cb):
     global _HUNYUAN_PIPELINE
     if _HUNYUAN_PIPELINE is not None:
         return _HUNYUAN_PIPELINE
+    ok, why = hunyuan_available()
+    if not ok:
+        raise RuntimeError(why)
     repo = os.getenv("HUNYUAN3D_ROOT", "").strip().strip('"')
     if repo and os.path.isdir(repo):
         sys.path.insert(0, repo)
@@ -417,15 +450,14 @@ def get_hunyuan_pipeline(log_cb):
             "Hunyuan3D is not installed. Set HUNYUAN3D_ROOT to the official "
             "Hunyuan3D-2 checkout and install it with pip install -e ., then restart the backend."
         ) from exc
-    if not torch.cuda.is_available():
-        raise RuntimeError("Hunyuan3D-2mv requires a CUDA-capable PyTorch environment for practical local inference.")
     model_id = os.getenv("HUNYUAN_MODEL", "tencent/Hunyuan3D-2mv")
-    log_cb(f"Loading Hunyuan3D multiview shape model: {model_id}")
+    log_cb(f"Loading Hunyuan3D multiview shape model on {DEVICE}: {model_id}")
     _HUNYUAN_PIPELINE = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
         model_id,
         subfolder="hunyuan3d-dit-v2-mv",
         use_safetensors=True,
-        device="cuda",
+        device=DEVICE,
+        dtype=torch.float16 if DEVICE == "cuda" else torch.float32,
     )
     return _HUNYUAN_PIPELINE
 
@@ -485,94 +517,319 @@ def check_external_tools() -> dict[str, bool]:
     }
 
 
-def reconstruct_multiview_shape(images: list[Image.Image], output_glb: str, log_cb) -> bool:
-    """
-    Robust multi-view shape-from-silhouette and color voxel projection reconstructor.
-    Produces a clean, watertight, textured 3D .glb model with zero external C++ dependencies.
-    """
-    log_cb("Analyzing multi-view object silhouettes and contours...")
-    processed_images = []
-    masks = []
+# ---------- CPU multi-view silhouette carving (the always-available engine) ----------
+MASK_SIZE = 256                                        # silhouette / texture resolution
+MATTING_MAX_SIDE = 896                                 # matting runs at higher res for sharper edges
+HULL_RES = max(48, min(int(os.getenv("HULL_RES", "112")), 160))   # marching-cubes grid resolution
 
-    for idx, im in enumerate(images):
-        im_rgb = im.convert("RGB").resize((256, 256), Image.Resampling.LANCZOS)
-        arr = np.asarray(im_rgb).astype(float)
-        # Background estimation from outer border perimeter
-        bg = np.median(np.concatenate([arr[0], arr[-1], arr[:, 0], arr[:, -1]]), axis=0)
-        # Foreground distance mask
-        diff = np.linalg.norm(arr - bg, axis=-1)
-        thresh = max(18.0, float(np.percentile(diff, 25)))
-        mask = diff > thresh
-        mask = binary_fill_holes(mask)
-        if mask.sum() < 400:
-            mask = diff > 12.0
-            mask = binary_fill_holes(mask)
-        masks.append(mask)
-        processed_images.append(im_rgb)
 
-    log_cb(f"Segmented foreground silhouettes across {len(images)} views. Initializing 3D voxel grid...")
-    res = 56
-    grid = np.ones((res, res, res), dtype=bool)
-    coords = np.linspace(-1.0, 1.0, res)
-    X, Y, Z = np.meshgrid(coords, coords, coords, indexing='ij')
+def _otsu_threshold(values: np.ndarray) -> float:
+    """Otsu between-class variance threshold for a 0-255 difference field."""
+    hist, edges = np.histogram(values, bins=64, range=(0.0, 255.0))
+    centers = (edges[:-1] + edges[1:]) * 0.5
+    w0 = np.cumsum(hist).astype(np.float64)
+    w1 = float(hist.sum()) - w0
+    m0 = np.cumsum(hist * centers)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        between = (m0[-1] * w0 - m0) ** 2 / (w0 * w1)
+    between = np.nan_to_num(between, nan=0.0, posinf=0.0, neginf=0.0)
+    return float(centers[int(between.argmax())])
 
-    # Distribute camera angles evenly around the azimuth orbit
-    n_views = len(images)
-    angles = [2.0 * np.pi * i / n_views for i in range(n_views)]
-    cam_dirs = [np.array([np.sin(a), 0.0, np.cos(a)]) for a in angles]
 
-    log_cb("Carving 3D visual hull from multi-view projections...")
-    for mask, ang in zip(masks, angles):
-        xr = X * np.cos(ang) - Z * np.sin(ang)
-        yr = Y
-        u = np.clip(((xr + 1.0) / 2.0 * 255).astype(int), 0, 255)
-        v = np.clip((((-yr + 1.0) / 2.0) * 255).astype(int), 0, 255)
-        grid = grid & mask[v, u]
+def _largest_regions(mask: np.ndarray) -> np.ndarray:
+    """Drop specks: keep every blob at least 25% the size of the biggest one."""
+    lab, n = label(mask)
+    if n <= 1:
+        return mask
+    sizes = np.bincount(lab.ravel())
+    sizes[0] = 0
+    keep = sizes >= max(0.25 * float(sizes.max()), 0.004 * mask.size)
+    keep[0] = False
+    return keep[lab]
 
-    # If carving left too few voxels (due to perspective differences across web photos),
-    # generate a smooth bounded shape conforming to the view aspect ratios.
-    if grid.sum() < 300:
-        log_cb("Carving volume too sparse; fitting adaptive smooth multi-view contour volume...")
-        avg_h = np.mean([np.where(m)[0].ptp() / 256.0 for m in masks if m.any()] or [0.7])
-        avg_w = np.mean([np.where(m)[1].ptp() / 256.0 for m in masks if m.any()] or [0.7])
-        dist = (X / max(avg_w * 0.9, 0.2))**2 + (Y / max(avg_h * 0.9, 0.2))**2 + (Z / max(avg_w * 0.9, 0.2))**2
-        grid = dist <= 1.0
 
-    log_cb("Extracting 3D surface mesh using Marching Cubes...")
-    grid_smoothed = gaussian_filter(grid.astype(float), sigma=0.9)
-    verts, faces, normals, _ = measure.marching_cubes(grid_smoothed, level=0.45)
+_REMBG_SESSION = None
+_REMBG_TRIED = False
 
-    # Center and normalize coordinates to [-1, 1]
-    verts = (verts / res - 0.5) * 2.0
 
-    log_cb("Projecting multi-view colors and textures onto 3D mesh surface...")
-    v_colors = np.zeros((len(verts), 4), dtype=np.uint8)
-    v_colors[:, 3] = 255  # opaque alpha
+def _primary_region(mask: np.ndarray) -> np.ndarray:
+    """Keep only the biggest blob: photos of several products must not inflate the hull."""
+    lab, n = label(mask)
+    if n <= 1:
+        return mask
+    sizes = np.bincount(lab.ravel())
+    sizes[0] = 0
+    return lab == int(sizes.argmax())
 
-    for idx, (vert, norm) in enumerate(zip(verts, normals)):
-        # Select camera view with surface normal most facing the camera
-        dots = [np.dot(norm, -cdir) for cdir in cam_dirs]
-        best_cam = int(np.argmax(dots))
-        ang = angles[best_cam]
-        im_arr = np.asarray(processed_images[best_cam])
 
-        xr = vert[0] * np.cos(ang) - vert[2] * np.sin(ang)
-        yr = vert[1]
-        u = np.clip(int((xr + 1.0) / 2.0 * 255), 0, 255)
-        v = np.clip(int((-yr + 1.0) / 2.0 * 255), 0, 255)
-        v_colors[idx, :3] = im_arr[v, u]
-
-    mesh = trimesh.Trimesh(vertices=verts, faces=faces, vertex_normals=normals)
-    mesh.visual.vertex_colors = v_colors
-
+def _matting_session(log_cb=None):
+    """Lazily create the CPU segmentation session (first call downloads ~180 MB)."""
+    global _REMBG_SESSION, _REMBG_TRIED
+    if _REMBG_SESSION is not None:
+        return _REMBG_SESSION
+    if _REMBG_TRIED:
+        return None
+    _REMBG_TRIED = True
+    if os.getenv("YATZAR_SEGMENTER", "ai").strip().lower() in ("heuristic", "off", "0"):
+        return None
     try:
-        trimesh.smoothing.filter_taubin(mesh, iterations=4)
+        from rembg import new_session
+        if log_cb:
+            log_cb("Loading matting model for object silhouettes (first run downloads ~180 MB)...")
+        _REMBG_SESSION = new_session(os.getenv("REMBG_MODEL", "isnet-general-use"))
+    except Exception as exc:
+        if log_cb:
+            log_cb(f"Matting model unavailable ({exc}); falling back to colour-threshold silhouettes.")
+        _REMBG_SESSION = None
+    return _REMBG_SESSION
+
+
+def _heuristic_mask(a: np.ndarray) -> np.ndarray:
+    """Fallback silhouette: distance from the border colour, Otsu split, largest blobs."""
+    bg = np.median(np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]), axis=0)
+    dist = np.linalg.norm(a - bg, axis=-1)
+    thr = float(np.clip(_otsu_threshold(dist), 14.0, 70.0))
+    mask = binary_closing(dist > thr, iterations=2)
+    mask = binary_fill_holes(_largest_regions(mask))
+    if mask.mean() < 0.01 or mask.mean() > 0.95:
+        # Busy or near-uniform background: fall back to an ellipse around the
+        # high-contrast core so the carve still receives a usable silhouette.
+        ys, xs = np.where(dist > max(thr, 28.0))
+        if len(xs) > 500:
+            cy, cx = float(ys.mean()), float(xs.mean())
+            ry = max(float(np.ptp(ys)) * 0.6, 40.0)
+            rx = max(float(np.ptp(xs)) * 0.6, 40.0)
+            yy, xx = np.mgrid[0:MASK_SIZE, 0:MASK_SIZE]
+            mask = ((yy - cy) / ry) ** 2 + ((xx - cx) / rx) ** 2 <= 1.0
+        else:
+            mask = np.zeros((MASK_SIZE, MASK_SIZE), bool)
+            mask[MASK_SIZE // 6: -MASK_SIZE // 6, MASK_SIZE // 6: -MASK_SIZE // 6] = True
+    return mask
+
+
+def _normalise_framing(rgb: np.ndarray, mask: np.ndarray, is_top: bool):
+    """Rescale each photo so the subject has a consistent apparent size.
+
+    Products stand upright, so silhouette height is comparable across every
+    horizontal view; top/bottom views are matched on their longest side.
+    """
+    ys, xs = np.where(mask)
+    if len(xs) < 50:
+        return rgb, mask
+    h = float(ys.max() - ys.min() + 1)
+    w = float(xs.max() - xs.min() + 1)
+    ref = max(w, h) if is_top else h
+    if ref < 8.0:
+        return rgb, mask
+    s = 0.86 * (MASK_SIZE - 1) / ref
+    cy = (ys.max() + ys.min()) / 2.0
+    cx = (xs.max() + xs.min()) / 2.0
+    half = (MASK_SIZE - 1) / 2.0
+    coeffs = (1.0 / s, 0.0, cx - half / s, 0.0, 1.0 / s, cy - half / s)
+    size = (MASK_SIZE, MASK_SIZE)
+    warped = Image.fromarray(rgb.astype(np.uint8)).transform(
+        size, Image.Transform.AFFINE, coeffs, resample=Image.Resampling.BILINEAR, fillcolor=(255, 255, 255))
+    wmask = Image.fromarray((mask * 255).astype(np.uint8)).transform(
+        size, Image.Transform.AFFINE, coeffs, resample=Image.Resampling.NEAREST, fillcolor=0)
+    return np.asarray(warped).astype(np.float32), np.asarray(wmask) > 127
+
+
+def segment_object(img: Image.Image, elevation: float = 0.0, log_cb=None) -> tuple[np.ndarray, np.ndarray]:
+    """Silhouette + RGB canvas of the product; AI matting when available."""
+    rgb_img = img.convert("RGB")
+    session = _matting_session(log_cb)
+    mask = None
+    if session is not None:
+        try:
+            from rembg import remove
+            w, h = rgb_img.size
+            scale = min(1.0, MATTING_MAX_SIDE / max(w, h))
+            full = rgb_img if scale >= 0.999 else rgb_img.resize(
+                (max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+            alpha = np.asarray(remove(full, session=session, post_process_mask=True))[:, :, 3]
+            cand = np.asarray(Image.fromarray(alpha).resize(
+                (MASK_SIZE, MASK_SIZE), Image.Resampling.BILINEAR)) > 140   # trim soft shadows
+            if 0.01 < cand.mean() < 0.95:
+                mask = binary_fill_holes(_primary_region(cand))
+        except Exception:
+            mask = None
+    base = np.asarray(rgb_img.resize((MASK_SIZE, MASK_SIZE), Image.Resampling.LANCZOS)).astype(np.float32)
+    if mask is None:
+        mask = _heuristic_mask(base)
+    rgb, mask = _normalise_framing(base, mask, abs(elevation) > 45.0)
+    return mask, rgb
+
+
+def _project(X, Y, Z, az_deg: float, el_deg: float):
+    """Orthographic screen coords (u, v) of every point plus the camera direction."""
+    az, el = np.radians(az_deg), np.radians(el_deg)
+    ce = np.cos(el)
+    d = np.array([ce * np.sin(az), np.sin(el), ce * np.cos(az)], dtype=np.float32)
+    right = np.array([d[2], 0.0, -d[0]], dtype=np.float32)
+    norm = float(np.linalg.norm(right))
+    right = right / norm if norm > 1e-6 else np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    up = np.cross(d, right)
+    u = X * right[0] + Y * right[1] + Z * right[2]
+    v = X * up[0] + Y * up[1] + Z * up[2]
+    return u, v, d
+
+
+def _to_pixels(u, v):
+    px = np.clip((u + 1.0) * 0.5 * (MASK_SIZE - 1), 0, MASK_SIZE - 1).astype(np.int32)
+    py = np.clip((1.0 - v) * 0.5 * (MASK_SIZE - 1), 0, MASK_SIZE - 1).astype(np.int32)
+    return px, py
+
+
+def _view_cameras(angles: list[str]) -> list[tuple[float, float, bool]]:
+    """Map angle labels to (azimuth, elevation, locks-shape) camera poses.
+
+    Repeated mirror-symmetric labels (two "side" photos, etc.) alternate sign so
+    the left and right views do not contradict each other during carving.
+    """
+    cams, seen = [], {}
+    for raw in angles:
+        a = (raw or "").strip().lower()
+        if a in ELEVATION:
+            cams.append((0.0, ELEVATION[a], True))
+        elif a in AZIMUTH:
+            k = seen.get(a, 0)
+            seen[a] = k + 1
+            cams.append((AZIMUTH[a] * (-1.0 if k % 2 else 1.0), 0.0, True))
+        else:
+            cams.append((0.0, 0.0, False))      # close-up / unlabelled: colour only
+    if sum(1 for c in cams if c[2]) < 2 and cams:
+        # No trustworthy labels at all: assume a turntable-like spread.
+        n = len(cams)
+        cams = [(360.0 * i / n, 0.0, True) for i in range(n)]
+    return cams
+
+
+def _carve(masks, cams, res: int):
+    """Count, per voxel, how many silhouettes consider it inside the object."""
+    coords = np.linspace(-1.0, 1.0, res, dtype=np.float32)
+    X, Y, Z = np.meshgrid(coords, coords, coords, indexing="ij")
+    votes = np.zeros((res, res, res), np.uint16)
+    for mask, cam in zip(masks, cams):
+        u, v, _ = _project(X, Y, Z, cam[0], cam[1])
+        px, py = _to_pixels(u, v)
+        votes += mask[py, px]
+    return votes
+
+
+def reconstruct_multiview_shape(images: list[Image.Image], angles: list[str], output_glb: str, log_cb) -> bool:
+    """
+    CPU multi-view silhouette carving: every photo votes on which voxels belong to
+    the product, votes are intersected into a visual hull, the hull is meshed with
+    marching cubes, smoothed with Taubin filtering and coloured by projecting the
+    best-facing photo onto each vertex. No CUDA and no external binaries required.
+    """
+    labels = list(angles)[:len(images)]
+    labels += [""] * (len(images) - len(labels))
+    cams = _view_cameras(labels)
+
+    log_cb(f"Segmenting {len(images)} selected views on CPU ({DEVICE}, no CUDA required)...")
+    masks, canvases = [], []
+    for idx, im in enumerate(images):
+        mask, rgb = segment_object(im, cams[idx][1], log_cb)
+        cover = 100.0 * float(mask.mean())
+        role = "angle-locked" if cams[idx][2] else "colour only"
+        log_cb(f"View {idx + 1}/{len(images)}: subject covers {cover:.0f}% of frame ({role}).")
+        masks.append(mask)
+        canvases.append(rgb)
+
+    usable = [i for i, m in enumerate(masks) if m.mean() >= 0.005]
+    constraints = [i for i in usable if cams[i][2]]
+    if not constraints:
+        raise RuntimeError("No usable object silhouettes: the selected photos could not be segmented.")
+
+    log_cb(f"Carving voxel grid ({HULL_RES}^3) from {len(constraints)} angle-locked silhouettes...")
+    votes = _carve([masks[i] for i in constraints], [cams[i] for i in constraints], HULL_RES)
+    n = len(constraints)
+
+    # Prefer the strict hull; relax support if mislabelled or occluded views would
+    # otherwise collapse the volume into a sliver.
+    chosen = None
+    for frac in (1.0, 0.85, 0.7, 0.55):
+        need = max(1, int(np.ceil(frac * n))) if n > 1 else 1
+        need = min(need, n)
+        occ = votes >= need
+        ratio = float(occ.mean())
+        if 0.004 <= ratio <= 0.55:
+            chosen = (need, occ)
+            break
+    if chosen is None:
+        need = min(max(1, n), n)
+        chosen = (need, votes >= need)
+    need, occupancy = chosen
+    filled = int(occupancy.sum())
+    if filled < 64:
+        raise RuntimeError("Silhouettes disagree too much: the carved volume is empty. Pick views of the same product.")
+    log_cb(f"Visual hull carved: {filled} voxels kept (support >= {need} of {n} views).")
+
+    volume = gaussian_filter(occupancy.astype(np.float32), sigma=0.9)
+    try:
+        verts, faces, _, _ = measure.marching_cubes(volume, level=0.5)
+    except (ValueError, RuntimeError) as exc:
+        raise RuntimeError(f"Carving produced no closed surface: {exc}") from exc
+    verts = (verts / (HULL_RES - 1) - 0.5) * 2.0
+    log_cb(f"Marching cubes extracted {len(verts)} vertices / {len(faces)} triangles.")
+
+    mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=True)
+    try:                                    # drop floating specks, keep the main body
+        parts = mesh.split(only_watertight=False)
+        if len(parts) > 1:
+            mesh = max(parts, key=lambda p: len(p.faces))
+    except Exception:
+        pass
+    try:                                    # consistent outward winding for lighting
+        mesh.fix_normals()
+    except Exception:
+        pass
+    try:
+        import trimesh.smoothing as smoothing
+        smoothing.filter_taubin(mesh, lamb=0.5, nu=-0.53, iterations=8)
     except Exception:
         pass
 
-    log_cb(f"Exporting textured GLB mesh ({len(verts)} vertices, {len(faces)} faces)...")
-    mesh.export(output_glb, file_type='glb')
-    return True
+    log_cb("Projecting photo colours onto the carved surface...")
+    v = np.asarray(mesh.vertices, dtype=np.float32)
+    fn = np.asarray(mesh.vertex_normals, dtype=np.float32)
+    lit = np.zeros((len(v), 3), np.float32)
+    lit_w = np.zeros(len(v), np.float32)
+    anyc = np.zeros((len(v), 3), np.float32)
+    any_w = np.zeros(len(v), np.float32)
+    for idx, rgb in enumerate(canvases):
+        u, vv, d = _project(v[:, 0], v[:, 1], v[:, 2], cams[idx][0], cams[idx][1])
+        px, py = _to_pixels(u, vv)
+        sample = rgb[py, px]
+        facing = np.clip(fn @ d, 0.0, 1.0)
+        lit += sample * (facing ** 2)[:, None]
+        lit_w += facing ** 2
+        weight = np.abs(fn @ d)
+        anyc += sample * weight[:, None]
+        any_w += weight
+
+    srgb = np.zeros((len(v), 3), np.float32)
+    good = lit_w > 1e-4
+    srgb[good] = lit[good] / lit_w[good, None]
+    fill = (~good) & (any_w > 1e-4)
+    srgb[fill] = anyc[fill] / any_w[fill, None]
+    srgb /= 255.0
+    # glTF stores COLOR_0 in linear space; the photos are sRGB.
+    linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+
+    rgba = np.concatenate([np.clip(linear, 0.0, 1.0) * 255.0, np.full((len(v), 1), 255.0)], 1).astype(np.uint8)
+    mesh.visual.vertex_colors = rgba
+
+    # Centre the model and normalise its size so any viewer frames it identically.
+    mesh.apply_translation(-mesh.bounds.mean(axis=0))
+    span = float(np.max(mesh.extents))
+    if span > 0:
+        mesh.apply_scale(1.8 / span)
+
+    log_cb(f"Exporting GLB ({len(mesh.vertices)} vertices, {len(mesh.faces)} faces)...")
+    mesh.export(output_glb, file_type="glb")
+    return os.path.exists(output_glb) and os.path.getsize(output_glb) > 1024
 
 
 def run_colmap_only(job_dir: str, images: list[Image.Image], output_glb: str, log_cb) -> bool:
@@ -667,16 +924,17 @@ def run_colmap_only(job_dir: str, images: list[Image.Image], output_glb: str, lo
         return False
 
 
-async def execute_3d_job(job_id: str, urls: list[str], prompt: str, product_id: str):
-    """Background async worker for 3D reconstruction."""
+async def execute_3d_job(job_id: str, urls: list[str], angles: list[str], prompt: str, product_id: str):
+    """Background async worker: run every available engine until one yields a GLB."""
     def log(msg: str):
         t = time.strftime("%H:%M:%S")
         if job_id in JOBS:
             JOBS[job_id]["logs"].append(f"[{t}] {msg}")
             JOBS[job_id]["step"] = msg
 
-    JOBS[job_id]["status"] = "processing"
-    JOBS[job_id]["progress"] = 15
+    job = JOBS[job_id]
+    job["status"] = "processing"
+    job["progress"] = 10
     log(f"Starting 3D reconstruction job for {len(urls)} selected images.")
 
     job_dir = os.path.join("uploads", "jobs", job_id)
@@ -685,28 +943,29 @@ async def execute_3d_job(job_id: str, urls: list[str], prompt: str, product_id: 
 
     try:
         log("Downloading and validating selected source images...")
-        images = []
+        images, used_angles = [], []
         async with httpx.AsyncClient(headers=HDR, follow_redirects=True, timeout=20) as client:
             for idx, u in enumerate(urls):
                 try:
+                    im = None
                     if u.startswith("/u/"):
                         local_path = os.path.join("uploads", u[3:].lstrip("/\\"))
                         if os.path.exists(local_path):
                             im = Image.open(local_path).convert("RGB")
-                            images.append(im)
-                            continue
-                    r = await client.get(u)
-                    if r.status_code == 200:
-                        im = Image.open(io.BytesIO(r.content)).convert("RGB")
+                    if im is None:
+                        r = await client.get(u)
+                        if r.status_code == 200:
+                            im = Image.open(io.BytesIO(r.content)).convert("RGB")
+                    if im is not None:
                         images.append(im)
+                        used_angles.append(angles[idx] if idx < len(angles) else "")
                 except Exception:
                     continue
 
-        if len(images) < 8:
-            raise ValueError("COLMAP reconstruction needs at least 8 downloadable selected views of the same product.")
-
-        JOBS[job_id]["progress"] = 35
-        log(f"Successfully loaded {len(images)} source images.")
+        if len(images) < 2:
+            raise ValueError("Need at least 2 downloadable views of the same product to rebuild a 3D model.")
+        job["progress"] = 30
+        log(f"Loaded {len(images)} of {len(urls)} source images.")
 
         source_dir = os.path.join(job_dir, "images")
         os.makedirs(source_dir, exist_ok=True)
@@ -716,29 +975,77 @@ async def execute_3d_job(job_id: str, urls: list[str], prompt: str, product_id: 
             source_image.save(path, format="PNG")
             image_paths.append(path)
 
-        JOBS[job_id]["pipeline"] = "Hunyuan3D-2mv local multiview shape generation"
-        JOBS[job_id]["progress"] = 45
-        log("Selected views saved. Starting local Hunyuan3D-2mv generation...")
-        success = await asyncio.to_thread(run_hunyuan_multiview, job_dir, image_paths, output_glb, log)
+        # Engines are tried in order of quality; the CPU carver always works locally.
+        can_hunyuan, hunyuan_why = hunyuan_available()
+        can_colmap = bool(colmap_executable())
+        engines = [
+            ("Hunyuan3D-2mv (AI)", can_hunyuan, hunyuan_why,
+             lambda: run_hunyuan_multiview(job_dir, image_paths, output_glb, log)),
+            ("CPU multi-view silhouette carving", True, "",
+             lambda: reconstruct_multiview_shape(images, used_angles, output_glb, log)),
+            ("COLMAP photogrammetry", can_colmap,
+             "COLMAP binary not found (set COLMAP_EXE or add it to PATH)",
+             lambda: run_colmap_only(job_dir, images, output_glb, log)),
+        ]
 
-        if success and os.path.exists(output_glb):
-            JOBS[job_id]["status"] = "done"
-            JOBS[job_id]["progress"] = 100
-            JOBS[job_id]["model_url"] = f"/u/models/{job_id}.glb"
-            log("3D Model successfully generated and ready for viewing!")
-        else:
-            raise RuntimeError("Hunyuan3D did not produce a GLB mesh. Check the Hunyuan3D installation, CUDA memory, and selected images.")
+        failures = []
+        for label, enabled, why, run in engines:
+            if not enabled:
+                log(f"Skipping {label}: {why}")
+                continue
+            job["pipeline"] = label
+            job["progress"] = min(job["progress"] + 10, 85)
+            log(f"Running {label}...")
+            if os.path.exists(output_glb):
+                try:
+                    os.remove(output_glb)
+                except OSError:
+                    pass
+            try:
+                success = await asyncio.to_thread(run)
+            except Exception as exc:
+                success = False
+                failures.append(f"{label}: {exc}")
+                log(f"{label} failed: {exc}")
+            if success and os.path.exists(output_glb) and os.path.getsize(output_glb) > 1024:
+                job["status"] = "done"
+                job["progress"] = 100
+                job["model_url"] = f"/u/models/{job_id}.glb"
+                job["error"] = None
+                log(f"3D model ready via {label}.")
+                return
+            if success:
+                failures.append(f"{label}: finished without writing a GLB")
+
+        raise RuntimeError("All reconstruction engines failed. " + " | ".join(failures))
 
     except Exception as e:
-        JOBS[job_id]["status"] = "failed"
-        JOBS[job_id]["error"] = str(e)
+        job["status"] = "failed"
+        job["error"] = str(e)
         log(f"Error during reconstruction: {e}")
+
+
+@app.get("/generate-3d/engines")
+async def reconstruction_engines():
+    """Report which reconstruction engines this machine can actually run."""
+    can_hunyuan, why = hunyuan_available()
+    return {
+        "device": DEVICE,
+        "torch": torch.__version__,
+        "cuda_available": torch.cuda.is_available(),
+        "engines": {
+            "hunyuan3d": {"available": can_hunyuan, "reason": why},
+            "cpu_carving": {"available": True, "reason": ""},
+            "colmap": {"available": bool(colmap_executable()), "reason": "" if colmap_executable() else "COLMAP not installed"},
+        },
+        "external_tools": check_external_tools(),
+    }
 
 
 @app.post("/generate-3d")
 async def generate_3d(req: Generate3DRequest):
-    if not req.urls or len(req.urls) < 8:
-        raise HTTPException(status_code=400, detail="Please select at least 8 images for reliable COLMAP reconstruction.")
+    if not req.urls or len(req.urls) < 3:
+        raise HTTPException(status_code=400, detail="Please select at least 3 views of the same product (more angles = better shape).")
 
     job_id = uuid.uuid4().hex[:12]
     JOBS[job_id] = {
@@ -749,9 +1056,9 @@ async def generate_3d(req: Generate3DRequest):
         "logs": [f"[{time.strftime('%H:%M:%S')}] Job initialized with {len(req.urls)} images."],
         "model_url": None,
         "error": None,
-        "pipeline": "Hunyuan3D-2mv local multiview shape generation"
+        "pipeline": "Auto engine (CPU carving)"
     }
-    asyncio.create_task(execute_3d_job(job_id, req.urls, req.prompt, req.product_id))
+    asyncio.create_task(execute_3d_job(job_id, req.urls, req.angles, req.prompt, req.product_id))
     return {"job_id": job_id, "status": "queued"}
 
 

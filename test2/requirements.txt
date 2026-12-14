@@ -7,6 +7,15 @@ pillow
 imagehash
 numpy
 torch
-transformers
+transformers==4.48.0
 ddgs
 anthropic
+trimesh
+scikit-image
+scipy
+# CPU object matting used by the multi-view carver (no GPU required)
+rembg
+onnxruntime
+# Note: For optional classical photogrammetry pipeline:
+# Download COLMAP and OpenMVS (InterfaceCOLMAP, DensifyPointCloud, ReconstructMesh, TextureMesh)
+# and add their bin folders to your system PATH.

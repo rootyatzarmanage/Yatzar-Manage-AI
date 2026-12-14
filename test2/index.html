@@ -1123,7 +1123,7 @@
                 Back to Image Selection
             </button>
             <div class="studio-title-wrap">
-                <h2>3D Model Studio <span class="badge-studio-v">v0.6.1 Shape-First</span></h2>
+                <h2>3D Model Studio <span class="badge-studio-v">v0.7.0 CPU Multi-View</span></h2>
                 <p id="studio-subtitle">Reconstructing shape & texture from multi-view product shots</p>
             </div>
             <div class="studio-actions">
@@ -1153,7 +1153,7 @@
                         <div class="progress-bar-fill" id="progress-fill" style="width: 5%;"></div>
                     </div>
                     <div class="pipeline-badge-row">
-                        <span class="pipeline-badge" id="pipeline-badge">Hunyuan3D-2mv local multiview</span>
+                        <span class="pipeline-badge" id="pipeline-badge">Auto engine (CPU carving)</span>
                     </div>
                 </div>
 
@@ -1194,7 +1194,7 @@
                         </div>
                     </div>
                     <div class="loader-title">Generating 3D Model</div>
-                    <div class="loader-sub" id="loader-sub">Preparing selected views for Hunyuan3D-2mv...</div>
+                    <div class="loader-sub" id="loader-sub">Carving multi-view geometry (CPU)...</div>
                 </div>
 
                 <!-- Google Model Viewer for GLB -->
@@ -1427,6 +1427,14 @@
         };
 
         // Selection Management
+        function selectedAngles() {
+            // Angle labels produced by the search stage drive the carving cameras.
+            return Array.from(selectedUrls).map(u => {
+                const hit = currentResults.find(x => x && x.url === u);
+                return hit && hit.angle ? hit.angle : "";
+            });
+        }
+
         function toggleCardSelection(url, idx) {
             const card = $(`card-${idx}`);
             if (selectedUrls.has(url)) {
@@ -1459,8 +1467,8 @@
             $("selection-count").textContent = count;
             if (count > 0) {
                 $("selection-bar").classList.add("active");
-                $("btn-generate-3d").disabled = count < 8;
-                $("btn-generate-3d").title = count < 8 ? "Select at least 8 overlapping views" : "Generate 3D model";
+                $("btn-generate-3d").disabled = count < 3;
+                $("btn-generate-3d").title = count < 3 ? "Select at least 3 views (more angles = better shape)" : "Generate 3D model";
             } else {
                 $("selection-bar").classList.remove("active");
             }
@@ -1493,8 +1501,8 @@
         }
 
         async function start3DGeneration() {
-            if (selectedUrls.size < 8) {
-                alert("Please select at least 8 overlapping views of the exact same product.");
+            if (selectedUrls.size < 3) {
+                alert("Please select at least 3 views of the same product (8+ overlapping angles gives the best shape).");
                 return;
             }
 
@@ -1518,6 +1526,7 @@
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                         urls: Array.from(selectedUrls),
+                        angles: selectedAngles(),
                         prompt: $("prompt") ? $("prompt").value : "",
                         product_id: $("pid") ? $("pid").value : ""
                     })
