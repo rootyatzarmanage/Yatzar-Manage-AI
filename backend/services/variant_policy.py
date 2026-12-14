@@ -16,7 +16,7 @@ Core Principles:
 import re
 import logging
 from enum import Enum
-from typing import Optional, List, Dict, Any, Tuple, Set, Union
+from typing import Optional, List, Dict, Any, Tuple
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -436,11 +436,15 @@ def extract_candidate_variant_evidence(
         extracted_model_variant = s7_match.group(1).upper()
         snippets.append(f"article_variant: {extracted_model_variant}")
     else:
-        # Standard 8-digit article number
-        art_match = re.search(r'\b\d{8}\b', text_lower)
-        if art_match:
-            extracted_model_variant = art_match.group(0)
-            snippets.append(f"article_variant: {extracted_model_variant}")
+        # Only treat 8-digit numbers as article codes when the target itself uses an 8-digit numeric article number
+        target_uses_8digit = bool(
+            target and any(re.match(r"^\d{8}$", str(mv).strip()) for mv in (target.target_model_variants or []))
+        )
+        if target_uses_8digit:
+            art_match = re.search(r'\b\d{8}\b', text_lower)
+            if art_match:
+                extracted_model_variant = art_match.group(0)
+                snippets.append(f"article_variant: {extracted_model_variant}")
 
     # 4. Configuration extraction from candidate text
     extracted_config: Optional[str] = None

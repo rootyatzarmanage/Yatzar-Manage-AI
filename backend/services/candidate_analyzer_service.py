@@ -23,28 +23,24 @@ Core Principles:
 6. Assess reconstruction evidence value (HIGH, MEDIUM, LOW, NONE) and explain every decision.
 """
 
-import os
 import re
 import math
 import logging
 from enum import Enum
-from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple, Set, Union
 from pydantic import BaseModel, Field
 
 from services.identifier_policy import (
     ProductIdentity,
     CanonicalProductIdentity,
-    normalize_product_identity,
-    is_safe_manufacturer_identifier,
     is_exact_identifier_match,
     extract_primary_category,
     detect_category_conflict
 )
+from services.vlm_viewpoint_service import VLMViewpointClassifier, ViewLabel
 from services.variant_policy import (
     VariantEvidence,
     VariantState,
-    VariantSource,
     TargetVariantDefinition,
     resolve_target_variant,
     extract_candidate_variant_evidence
@@ -72,17 +68,22 @@ class CandidateType(str, Enum):
     PACKAGING = "PACKAGING"
     TECHNICAL_DRAWING = "TECHNICAL_DRAWING"
     MANUAL_DOCUMENT = "MANUAL_DOCUMENT"
+    TUTORIAL_SCREENSHOT = "TUTORIAL_SCREENSHOT"
+    INFOGRAPHIC = "INFOGRAPHIC"
+    LOGO_BANNER = "LOGO_BANNER"
     IRRELEVANT = "IRRELEVANT"
     UNCERTAIN = "UNCERTAIN"
 
 
 class Viewpoint(str, Enum):
     FRONT = "FRONT"
+    BACK = "BACK"
     REAR = "REAR"
     LEFT = "LEFT"
     RIGHT = "RIGHT"
     TOP = "TOP"
     BOTTOM = "BOTTOM"
+    THREE_QUARTER = "THREE_QUARTER"
     ISOMETRIC = "ISOMETRIC"
     DETAIL = "DETAIL"
     INSTALLATION = "INSTALLATION"
@@ -122,6 +123,15 @@ class CandidateEvaluation(BaseModel):
     verified_viewpoint_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     verified_viewpoint_source: str = "none"
 
+    # Phase 1 Viewpoint Response Contract
+    is_product_photo: bool = True
+    same_product: bool = True
+    product_confidence: float = Field(default=0.85, ge=0.0, le=1.0)
+    view: str = "UNKNOWN"
+    view_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    visible_surfaces: List[str] = Field(default_factory=list)
+    ambiguous: bool = False
+
     # Variant & appearance consistency (Phase 2)
     variant_evidence: VariantEvidence = Field(default_factory=VariantEvidence)
 
@@ -130,10 +140,19 @@ class CandidateEvaluation(BaseModel):
     reconstruction_evidence: bool = False
     evidence_value: EvidenceValue = EvidenceValue.NONE
 
+    # Composite multi-view status
+    is_composite: bool = False
+    derived_from_composite: bool = False
+
     # Audit & explanations
     rejection_reason: Optional[str] = None
+    uncertainty_reason: Optional[str] = None
     explanation: str
     analyzer_source: str = "multi_signal_rule_engine"
+    validation_degraded: bool = False
+    degraded_reason: Optional[str] = None
+    vlm_available: bool = True
+    is_fallback: bool = False
 
     # Preserved retrieval context (Stored for provenance ONLY - NEVER used as candidate evidence)
     retrieval_context: Dict[str, Any] = Field(default_factory=dict)
@@ -167,13 +186,15 @@ COMPETING_BRANDS = {
 # Viewpoint vocabulary dictionaries (multilingual support: EN, DE, FR)
 VIEWPOINT_KEYWORDS = {
     Viewpoint.FRONT: ["front", "vorderansicht", "frontansicht", "face", "straight on", "facade", "0 deg", "0°", "front view", "front profile", "front elevation"],
-    Viewpoint.REAR: ["rear", "ruckansicht", "rueckansicht", "backside", "rear view", "back view", "180 deg", "180°", "rear panel", "rear elevation"],
+    Viewpoint.BACK: ["rear", "ruckansicht", "rueckansicht", "backside", "rear view", "back view", "180 deg", "180°", "rear panel", "rear elevation", "back"],
+    Viewpoint.REAR: ["rear", "ruckansicht", "rueckansicht", "backside", "rear view", "back view", "180 deg", "180°", "rear panel", "rear elevation", "back"],
     Viewpoint.TOP: ["top view", "top-view", "draufsicht", "bird eye", "bird's eye", "overhead", "plan view", "from above", "top surface", "top profile", "top elevation"],
     Viewpoint.BOTTOM: ["unteransicht", "underside", "bottom view", "bottom-view", "underneath", "underbody", "bottom surface", "bottom elevation"],
     Viewpoint.LEFT: ["left view", "left-view", "left side", "left profile", "side left", "links", "270 deg", "270°", "side view", "side profile"],
     Viewpoint.RIGHT: ["right view", "right-view", "right side", "right profile", "side right", "rechts", "90 deg", "90°"],
+    Viewpoint.THREE_QUARTER: ["three quarter", "three-quarter", "isometric", "isometrisch", "perspective", "perspektive", "3/4 view", "angled", "angle view", "hero view", "oblique"],
     Viewpoint.ISOMETRIC: ["isometric", "isometrisch", "perspective", "perspektive", "3/4 view", "angled", "angle view", "hero view", "three quarter"],
-    Viewpoint.DETAIL: ["detail", "close up", "closeup", "nahaufnahme", "macro", "corner view", "closeup view"],
+    Viewpoint.DETAIL: ["detail view", "close up", "closeup", "nahaufnahme", "macro", "corner view", "closeup view"],
     Viewpoint.INSTALLATION: ["installation", "montage", "einbau", "unterbau", "flachbündig", "flush mount", "undermount", "countertop", "lifestyle view", "installed"],
     Viewpoint.TECHNICAL: ["dimension", "masszeichnung", "maszeichnung", "technical drawing", "blueprint", "schematic", "cad", "zeichnung", "dimensions", "cutout", "ausschnitt"],
     Viewpoint.INTERNAL: ["internal", "innen", "cutaway", "sectional", "schnitt", "exploded", "cross section"]
@@ -199,7 +220,30 @@ TYPE_KEYWORDS = {
     ],
     CandidateType.MANUAL_DOCUMENT: [
         "manual", "anleitung", "bedienungsanleitung", "datasheet", "datenblatt", "pdf", "brochure", "catalog"
+    ],
+    CandidateType.TUTORIAL_SCREENSHOT: [
+        "how to", "tutorial", "step by step", "step-by-step", "walkthrough", "screenshot", "screen shot",
+        "screen capture", "google search", "bing search", "bing images", "image search", "search result",
+        "search tutorial", "search bar", "serp", "cheat sheet", "video thumbnail", "youtube thumbnail",
+        "helpguide", "help guide", "ヘルプガイド", "tips and tricks"
+    ],
+    CandidateType.INFOGRAPHIC: [
+        "infographic", "comparison chart", "price chart", "specification table", "spec chart",
+        "flowchart", "flow chart", "bar chart", "pie chart", "fcc listing", "fcc filing", "fcc id",
+        "premium ai image", "ai generated", "ai-generated"
+    ],
+    CandidateType.LOGO_BANNER: [
+        "brand logo", "company logo", "vector logo", "official logo", "favicon", "wordmark",
+        "brandmark", "watermark", "clipart", "promo banner", "banner ad"
     ]
+}
+
+# Benign technical unit/spec tokens excluded when detecting conflicting alphanumeric model codes
+NON_MODEL_ALNUM_TOKENS = {
+    "2d", "3d", "4k", "8k", "hd", "fhd", "uhd", "usb", "usb3", "ac220", "dc12", "dc24",
+    "mp3", "mp4", "rgb", "led", "lcd", "oled", "ips", "bt5", "wifi", "ip65", "ip67", "ip68",
+    "rpm", "ml", "v1", "v2", "v3", "v4", "x1", "x2", "x4", "page1", "view1", "view2",
+    "img1", "jpg", "png", "webp", "pdf", "1080p", "720p", "2020", "2021", "2022", "2023", "2024", "2025", "2026"
 }
 
 # Generic words that do NOT establish specific product identity
@@ -249,11 +293,28 @@ class CandidateAnalyzerService:
             return "INSTALLATION"
         return "UNKNOWN"
 
+    @staticmethod
+    def _extract_finite_similarity(candidate: Dict[str, Any]) -> Optional[float]:
+        """Extracts DINOv2 similarity without discarding valid 0.0 values (CR2-006)."""
+        for key in ("dino_similarity", "visual_sim_to_seed", "score"):
+            val = candidate.get(key)
+            if val is None or isinstance(val, bool):
+                continue
+            try:
+                fval = float(val)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(fval):
+                return fval
+        return None
+
     def analyze_candidate(
         self,
         candidate: Dict[str, Any],
         identity: Optional[CanonicalProductIdentity] = None,
-        existing_accepted_viewpoints: Optional[Set[Viewpoint]] = None
+        existing_accepted_viewpoints: Optional[Set[Viewpoint]] = None,
+        budget: Optional[Any] = None,
+        cancellation_check: Optional[Any] = None,
     ) -> CandidateEvaluation:
         """
         Performs multi-signal semantic and viewpoint analysis on a single candidate.
@@ -272,7 +333,12 @@ class CandidateAnalyzerService:
         domain = candidate.get("source_domain") or ""
         title = candidate.get("title") or ""
         snippet = candidate.get("snippet") or ""
-        alt_text = candidate.get("alt") or candidate.get("alt_text") or ""
+        raw_alt = candidate.get("alt") or candidate.get("alt_text") or ""
+        # Defensive Query Firewall: strip search-engine generated alt strings (e.g. "Image result for <query>")
+        if re.match(r"^\s*(?:image result|see related image|related image)s?\s+for\b", raw_alt, re.IGNORECASE):
+            alt_text = ""
+        else:
+            alt_text = raw_alt
         dom_meta = candidate.get("dom_metadata") or ""
 
         # Retrieval Context: Stored for provenance/telemetry ONLY.
@@ -293,7 +359,12 @@ class CandidateAnalyzerService:
         }
 
         source_engine = candidate.get("source_engine") or candidate.get("source") or "web"
-        dino_sim = candidate.get("score") or candidate.get("dino_similarity")
+        dino_sim = self._extract_finite_similarity(candidate)
+        prefilter_meta = candidate.get("prefilter") if isinstance(candidate.get("prefilter"), dict) else {}
+        prefilter_uncertain = bool(prefilter_meta.get("uncertain", False))
+        prefilter_status_val = candidate.get("prefilter_status") or (
+            "uncertain_elongated" if prefilter_uncertain else "accepted"
+        )
         img_dims = candidate.get("image_dimensions") or (0, 0)
         if isinstance(img_dims, list) and len(img_dims) == 2:
             img_dims = (int(img_dims[0]), int(img_dims[1]))
@@ -324,7 +395,60 @@ class CandidateAnalyzerService:
             is_cat_compatible = False
 
         # Step 3: Classify Viewpoint from candidate-owned evidence (NOT query angle!)
-        viewpoint, vp_conf, vp_source = self._classify_viewpoint(candidate_evidence_text, candidate, cand_type)
+        cand_for_vlm = dict(candidate)
+        cand_for_vlm["product_match"] = prod_match.value
+        cand_for_vlm["product_match_confidence"] = match_conf
+        cand_for_vlm["match_reasons"] = match_reasons
+        viewpoint, vp_conf, vp_source, vlm_meta = self._classify_viewpoint(
+            candidate_evidence_text,
+            cand_for_vlm,
+            cand_type,
+            active_identity,
+            budget=budget,
+            cancellation_check=cancellation_check,
+        )
+
+        is_product_photo = vlm_meta.get("is_product_photo", True)
+        vlm_degraded = bool(vlm_meta.get("degraded", False))
+        vlm_available = bool(vlm_meta.get("vlm_available", True))
+        vlm_degraded_reason = vlm_meta.get("degraded_reason")
+        if cand_type in [
+            CandidateType.TECHNICAL_DRAWING,
+            CandidateType.PACKAGING,
+            CandidateType.MANUAL_DOCUMENT,
+            CandidateType.TUTORIAL_SCREENSHOT,
+            CandidateType.INFOGRAPHIC,
+            CandidateType.LOGO_BANNER,
+            CandidateType.IRRELEVANT
+        ]:
+            is_product_photo = False
+        elif not is_product_photo and cand_type in [CandidateType.TARGET_PRODUCT, CandidateType.UNCERTAIN]:
+            # Pixel/VLM visual inspection determined this is a schematic/diagram/non-product graphic
+            expl_l = str(vlm_meta.get("explanation") or "").lower()
+            if vlm_meta.get("explanation"):
+                type_reason = str(vlm_meta["explanation"])
+            if "schematic" in expl_l or "line-art" in expl_l or "drawing" in expl_l:
+                cand_type = CandidateType.TECHNICAL_DRAWING
+            elif "tutorial" in expl_l or "screenshot" in expl_l:
+                cand_type = CandidateType.TUTORIAL_SCREENSHOT
+            elif "logo" in expl_l or "banner" in expl_l or "watermark" in expl_l:
+                cand_type = CandidateType.LOGO_BANNER
+            else:
+                cand_type = CandidateType.INFOGRAPHIC
+
+        vlm_same_prod = vlm_meta.get("same_product", True)
+        same_product_flag = vlm_same_prod and (prod_match != ProductMatch.DIFFERENT_PRODUCT)
+        final_prod_conf = round(float(vlm_meta.get("product_confidence", match_conf) * (1.0 if same_product_flag else 0.2)), 3)
+        if prod_match in [ProductMatch.TARGET_PRODUCT, ProductMatch.EXACT_ID_MATCH]:
+            final_prod_conf = max(final_prod_conf, round(match_conf, 3))
+
+        view_str = vlm_meta.get("view", viewpoint.value)
+        if view_str == "REAR":
+            view_str = "BACK"
+        elif view_str == "ISOMETRIC":
+            view_str = "THREE_QUARTER"
+        elif view_str not in ["FRONT", "BACK", "LEFT", "RIGHT", "TOP", "BOTTOM", "THREE_QUARTER", "UNKNOWN"]:
+            view_str = "UNKNOWN"
 
         # Step 4: Extract Variant & Appearance Evidence (Phase 2)
         variant_ev = extract_candidate_variant_evidence(
@@ -339,6 +463,11 @@ class CandidateAnalyzerService:
         )
 
         # Step 6: Assess 3D Reconstruction Evidence & Value
+        is_fallback = bool(
+            candidate.get("is_fallback")
+            or candidate.get("provenance") == "FALLBACK_RECOVERY"
+            or query_family == "FALLBACK_RECOVERY"
+        )
         is_evidence, evidence_val, value_reason = self._assess_reconstruction_value(
             prod_match=prod_match,
             cand_type=cand_type,
@@ -349,7 +478,26 @@ class CandidateAnalyzerService:
             evidence_sources=evidence_sources
         )
 
-        # Step 7: Formulate Final Explanation & Rejection Reason
+        # Fallback Safety Boundary: Broad fallback searches never automatically promote unverified/non-exact candidates
+        if is_fallback and prod_match != ProductMatch.EXACT_ID_MATCH:
+            is_evidence = False
+            evidence_val = EvidenceValue.NONE
+            if prod_match == ProductMatch.TARGET_PRODUCT:
+                prod_match = ProductMatch.UNCERTAIN
+
+        # Step 6B: HARD SAFETY BOUNDARY — Unsplit Composite Multi-View Protection
+        # A confirmed composite image containing multiple product views MUST NEVER be sent directly to 3D reconstruction.
+        is_comp = bool(candidate.get("is_composite", False))
+        is_derived = bool(candidate.get("derived_from_composite", False))
+        is_manual = bool(candidate.get("manual_adjustment", False))
+
+        if is_comp and not is_derived and not is_manual:
+            is_evidence = False
+            evidence_val = EvidenceValue.NONE
+            rejection_reason = "COMPOSITE_IMAGE_UNSPLIT: Image contains multiple product views and cannot be used directly as a 3D reconstruction reference"
+            explanation = "Rejected composite multi-view image: must be split into individual viewpoints or manually cropped before reconstruction."
+
+        # Step 7: Formulate Final Explanation & Rejection / Uncertainty Reason
         variant_note = ""
         if variant_ev.evidence_state == VariantState.MATCH:
             variant_note = f" (Variant: MATCH [{variant_ev.color_raw or 'target'}])"
@@ -358,11 +506,23 @@ class CandidateAnalyzerService:
         elif variant_ev.evidence_state == VariantState.CONFLICT:
             variant_note = f" (Variant: CONFLICT [{variant_ev.conflict_details}])"
 
-        if prod_match in [ProductMatch.TARGET_PRODUCT, ProductMatch.EXACT_ID_MATCH] and is_evidence:
+        uncertainty_reason: Optional[str] = None
+        if is_comp and not is_derived and not is_manual:
+            pass  # already formulated above
+        elif prod_match in [ProductMatch.TARGET_PRODUCT, ProductMatch.EXACT_ID_MATCH] and is_evidence:
             rejection_reason = None
             explanation = f"{match_reason}. Classified as {cand_type.value} ({viewpoint.value} viewpoint via {vp_source}){variant_note}. {value_reason}."
         elif prod_match in [ProductMatch.TARGET_PRODUCT, ProductMatch.EXACT_ID_MATCH] and not is_evidence:
             rejection_reason = f"Redundant or non-essential view ({evidence_val.value} evidence value)"
+            if cand_type in [
+                CandidateType.TUTORIAL_SCREENSHOT,
+                CandidateType.INFOGRAPHIC,
+                CandidateType.LOGO_BANNER,
+                CandidateType.MANUAL_DOCUMENT,
+                CandidateType.PACKAGING,
+                CandidateType.ACCESSORY
+            ]:
+                rejection_reason = f"{type_reason} ({cand_type.value})"
             explanation = f"{match_reason}, but rejected from evidence pool: {rejection_reason}{variant_note}."
         elif cand_type in [CandidateType.TECHNICAL_DRAWING, CandidateType.SPARE_PART] and is_evidence:
             rejection_reason = None
@@ -370,13 +530,36 @@ class CandidateAnalyzerService:
         else:
             if prod_match == ProductMatch.DIFFERENT_PRODUCT:
                 rejection_reason = match_reason
+                explanation = f"Rejected candidate: {rejection_reason}."
+            elif cand_type in [
+                CandidateType.TUTORIAL_SCREENSHOT,
+                CandidateType.INFOGRAPHIC,
+                CandidateType.LOGO_BANNER,
+                CandidateType.PACKAGING,
+                CandidateType.MANUAL_DOCUMENT,
+                CandidateType.ACCESSORY,
+                CandidateType.IRRELEVANT
+            ] or not is_product_photo:
+                rejection_reason = type_reason or str(vlm_meta.get("explanation") or f"Non-product asset ({cand_type.value})")
+                explanation = f"Rejected candidate: {rejection_reason}."
             elif prod_match == ProductMatch.UNCERTAIN:
-                rejection_reason = "Insufficient candidate metadata to corroborate product identity"
+                uncertainty_reason = (
+                    "Broad fallback candidate requires manual review before use"
+                    if is_fallback
+                    else (
+                        f"{match_reason}; elongated aspect requires manual review"
+                        if prefilter_uncertain and match_reason
+                        else (match_reason or "Insufficient candidate metadata to corroborate exact product identity")
+                    )
+                )
+                rejection_reason = uncertainty_reason
+                explanation = f"Uncertain candidate (manual review): {uncertainty_reason}."
             elif not is_evidence:
                 rejection_reason = f"Non-reconstructible asset type ({cand_type.value})"
+                explanation = f"Rejected candidate: {rejection_reason}."
             else:
                 rejection_reason = match_reason or "Uncorroborated product reference"
-            explanation = f"Rejected candidate: {rejection_reason}."
+                explanation = f"Rejected candidate: {rejection_reason}."
 
         return CandidateEvaluation(
             candidate_id=cand_id,
@@ -393,13 +576,27 @@ class CandidateAnalyzerService:
             viewpoint_confidence=round(vp_conf, 3),
             verified_viewpoint_confidence=round(vp_conf, 3),
             verified_viewpoint_source=vp_source,
+            is_product_photo=is_product_photo,
+            same_product=same_product_flag,
+            product_confidence=final_prod_conf,
+            view=view_str,
+            view_confidence=round(vp_conf, 3),
+            visible_surfaces=vlm_meta.get("visible_surfaces", []),
+            ambiguous=bool(vlm_meta.get("ambiguous", False)),
             variant_evidence=variant_ev,
             visible_attributes=attributes,
             reconstruction_evidence=is_evidence,
             evidence_value=evidence_val,
+            is_composite=is_comp,
+            derived_from_composite=is_derived,
             rejection_reason=rejection_reason,
+            uncertainty_reason=uncertainty_reason,
             explanation=explanation,
             analyzer_source="multi_signal_rule_engine",
+            validation_degraded=vlm_degraded,
+            degraded_reason=vlm_degraded_reason,
+            vlm_available=vlm_available,
+            is_fallback=is_fallback,
             retrieval_context=retrieval_ctx,
             source_page_url=source_url,
             source_domain=domain,
@@ -411,7 +608,7 @@ class CandidateAnalyzerService:
             source_engine=source_engine,
             download_status=candidate.get("download_status", "success"),
             image_dimensions=img_dims,
-            prefilter_status=candidate.get("prefilter_status", "accepted"),
+            prefilter_status=prefilter_status_val,
             dino_similarity=dino_sim,
             dino_status="evaluated" if dino_sim is not None else "skipped"
         )
@@ -424,27 +621,48 @@ class CandidateAnalyzerService:
         """
         Classifies the functional/document type of the image from candidate-owned metadata.
         """
-        # 1. Accessories / standalone attachments
+        # 1. Explicit tutorials, search UI screenshots, and helpguides
+        norm_text = re.sub(r"[\W_]+", " ", text)
+        for kw in TYPE_KEYWORDS[CandidateType.TUTORIAL_SCREENSHOT]:
+            if re.search(r'\b' + re.escape(kw) + r'\b', text) or re.search(r'\b' + re.escape(kw) + r'\b', norm_text):
+                return CandidateType.TUTORIAL_SCREENSHOT, 0.92, f"Non-product tutorial/screenshot indicator '{kw}'"
+
+        # 2. Logos, watermarks, banners (token or path cues)
+        raw_url_l = f"{candidate.get('url', '')} {candidate.get('source_page_url', '')}".lower()
+        for kw in TYPE_KEYWORDS[CandidateType.LOGO_BANNER]:
+            if re.search(r'\b' + re.escape(kw) + r'\b', text) or re.search(r'\b' + re.escape(kw) + r'\b', norm_text):
+                return CandidateType.LOGO_BANNER, 0.92, f"Non-product logo/banner indicator '{kw}'"
+        if any(pat in raw_url_l for pat in ["/logo.", "/logo/", "_logo.", "-logo.", "/banner/", "_banner.", "-banner."]):
+            return CandidateType.LOGO_BANNER, 0.90, "Non-product logo or banner URL pattern"
+
+        # 3. Infographics, charts, and synthetic AI stock imagery
+        for kw in TYPE_KEYWORDS[CandidateType.INFOGRAPHIC]:
+            if re.search(r'\b' + re.escape(kw) + r'\b', text) or re.search(r'\b' + re.escape(kw) + r'\b', norm_text):
+                return CandidateType.INFOGRAPHIC, 0.92, f"Non-product infographic or synthetic AI imagery '{kw}'"
+        if "/premium-ai-image/" in raw_url_l or "/ai-image/" in raw_url_l:
+            return CandidateType.INFOGRAPHIC, 0.92, "Synthetic AI-generated stock image URL"
+
+        # 4. Accessories / standalone attachments
         for kw in TYPE_KEYWORDS[CandidateType.ACCESSORY]:
             if re.search(r'\b' + re.escape(kw) + r'\b', text):
                 return CandidateType.ACCESSORY, 0.88, f"Standalone accessory matching '{kw}'"
 
-        # 2. Spare parts / exploded diagrams
+        # 5. Spare parts / exploded diagrams
         for kw in TYPE_KEYWORDS[CandidateType.SPARE_PART]:
             if re.search(r'\b' + re.escape(kw) + r'\b', text):
                 return CandidateType.SPARE_PART, 0.90, "Exploded spare parts assembly diagram"
 
-        # 3. Technical drawings / dimensional blueprints
+        # 6. Technical drawings / dimensional blueprints
         for kw in TYPE_KEYWORDS[CandidateType.TECHNICAL_DRAWING]:
             if re.search(r'\b' + re.escape(kw) + r'\b', text):
                 return CandidateType.TECHNICAL_DRAWING, 0.92, "Technical dimensional schematic or blueprint"
 
-        # 4. Packaging
+        # 7. Packaging
         for kw in TYPE_KEYWORDS[CandidateType.PACKAGING]:
             if re.search(r'\b' + re.escape(kw) + r'\b', text):
                 return CandidateType.PACKAGING, 0.88, "Product packaging / shipping carton"
 
-        # 5. Manuals / documentation
+        # 8. Manuals / documentation
         for kw in TYPE_KEYWORDS[CandidateType.MANUAL_DOCUMENT]:
             if re.search(r'\b' + re.escape(kw) + r'\b', text):
                 return CandidateType.MANUAL_DOCUMENT, 0.82, "Manual / datasheet document preview"
@@ -550,9 +768,12 @@ class CandidateAnalyzerService:
             if tokens:
                 matched_tokens = []
                 has_alphanumeric_model_token = False
+                text_alnum_compact = re.sub(r"(?<=[a-zA-Z0-9])[-_](?=[a-zA-Z0-9])", "", text)
                 for t in tokens:
                     p = rf"(?<![a-zA-Z0-9]){re.escape(t)}(?![a-zA-Z0-9])"
-                    if re.search(p, text):
+                    t_compact = re.sub(r"[-_]+", "", t)
+                    p_compact = rf"(?<![a-zA-Z0-9]){re.escape(t_compact)}(?![a-zA-Z0-9])" if t_compact else None
+                    if re.search(p, text) or (p_compact and any(c.isdigit() for c in t_compact) and re.search(p_compact, text_alnum_compact)):
                         matched_tokens.append(t)
                         if any(c.isdigit() for c in t) and any(c.isalpha() for c in t):
                             has_alphanumeric_model_token = True
@@ -587,11 +808,69 @@ class CandidateAnalyzerService:
         if found_competing:
             return ProductMatch.DIFFERENT_PRODUCT, 0.95, f"Competing brand '{found_competing[0].title()}' detected in candidate source", ["competing_brand"], ["competing_brand_isolation"]
 
-        # 7. Contradictory article numbers (e.g. searching for 43218000 but metadata specifically states 43229000)
+        # 7. Contradictory article / model numbers (e.g. searching for 43218000 but text states 43229000, or C-852 vs C-853)
         numeric_articles = re.findall(r"\b\d{8}\b", text)
         if article_number and numeric_articles:
             if article_number not in numeric_articles and not has_exact_article:
                 return ProductMatch.DIFFERENT_PRODUCT, 0.92, f"Contradictory article number '{numeric_articles[0]}' does not match target '{article_number}'", ["article_number"], ["contradictory_article"]
+
+        target_mod = (model_number or article_number or "").strip()
+        if target_mod and not has_exact_article:
+            m_target = re.match(r"^([a-zA-Z]{1,6})[-_]?(\d{2,6}[a-zA-Z0-9_-]*)$", target_mod, re.IGNORECASE)
+            if m_target:
+                pfx = m_target.group(1).lower()
+                cand_models = re.findall(rf"(?<![a-zA-Z0-9]){re.escape(pfx)}[-_\s]?(\d{{2,6}}[a-zA-Z0-9_-]*)(?![a-zA-Z0-9])", text, re.IGNORECASE)
+                clean_target = target_mod.lower().replace("-", "").replace("_", "").replace(" ", "")
+                for cm in cand_models:
+                    found_mod = f"{pfx}{cm}".lower()
+                    clean_found = found_mod.replace("-", "").replace("_", "").replace(" ", "")
+                    if clean_found != clean_target and found_mod != target_mod.lower():
+                        return ProductMatch.DIFFERENT_PRODUCT, 0.92, f"Contradictory model/SKU '{pfx.upper()}-{cm}' does not match target '{target_mod}'", ["model_number"], ["contradictory_model"]
+
+            # Detect explicitly stated different alphanumeric model code in candidate title (e.g. R-8C vs C-852, WF-1000XM5 vs WH-1000XM5)
+            title_l = (candidate.get("title") or "").lower()
+            if title_l and (has_brand or has_product_name):
+                clean_target_norm = re.sub(r"[-_\s]+", "", target_mod.lower())
+                clean_name_norm = re.sub(r"[-_\s]+", "", (product_name or "").lower())
+                title_model_tokens = re.findall(r"(?<![a-zA-Z0-9])([a-zA-Z]{1,4}[-_]?\d{1,5}[a-zA-Z0-9-]*)(?![a-zA-Z0-9])", title_l)
+                for tok in title_model_tokens:
+                    tok_clean = re.sub(r"[-_\s]+", "", tok.lower())
+                    if tok_clean in NON_MODEL_ALNUM_TOKENS or len(tok_clean) < 3:
+                        continue
+                    is_suffix_or_name_alias = (
+                        bool(re.search(rf"(?:^|[-_\s]){re.escape(tok.lower())}$", target_mod.lower()))
+                        or (len(tok_clean) >= 3 and clean_target_norm.endswith(tok_clean))
+                        or (len(tok_clean) >= 3 and tok_clean in clean_name_norm)
+                    )
+                    if is_suffix_or_name_alias:
+                        continue
+                    if tok_clean != clean_target_norm and not is_exact_identifier_match(target_mod, tok):
+                        # Must have at least 1 alpha and 1 digit to represent a model code
+                        if any(ch.isalpha() for ch in tok_clean) and any(ch.isdigit() for ch in tok_clean):
+                            return ProductMatch.DIFFERENT_PRODUCT, 0.90, f"Contradictory product model '{tok.upper()}' in title does not match target '{target_mod}'", ["model_number"], ["contradictory_model"]
+
+        # 7B. Multi-product catalog title conflict guard:
+        # If target ID matched only via image URL/snippet while the page <title> explicitly names a different model
+        # and does not mention core product nouns or the target model, flag UNCERTAIN for manual review.
+        title_only = (candidate.get("title") or "").lower()
+        if target_mod and has_exact_article and title_only and not is_exact_identifier_match(target_mod, title_only):
+            brand_l = brand.lower() if brand else ""
+            title_core_tokens = [
+                t.strip("-_/.,") for t in re.split(r"\s+", product_name.lower())
+                if len(t.strip("-_/.,")) >= 3 and t.strip("-_/.,") not in GENERIC_STOP_TOKENS and t.strip("-_/.,") != brand_l
+            ] if product_name else []
+            title_mentions_product = any(re.search(rf"(?<![a-zA-Z0-9]){re.escape(t)}(?![a-zA-Z0-9])", title_only) for t in title_core_tokens)
+            if not title_mentions_product:
+                clean_target_norm = re.sub(r"[-_\s]+", "", target_mod.lower())
+                title_model_tokens = re.findall(r"(?<![a-zA-Z0-9])([a-zA-Z]{1,4}[-_]?\d{2,5}[a-zA-Z0-9-]*)(?![a-zA-Z0-9])", title_only)
+                conflicting = [
+                    tok for tok in title_model_tokens
+                    if re.sub(r"[-_\s]+", "", tok.lower()) not in NON_MODEL_ALNUM_TOKENS
+                    and re.sub(r"[-_\s]+", "", tok.lower()) != clean_target_norm
+                    and any(ch.isalpha() for ch in tok) and any(ch.isdigit() for ch in tok)
+                ]
+                if conflicting:
+                    return ProductMatch.UNCERTAIN, 0.52, f"Page title references '{conflicting[0].upper()}' while asset URL/metadata matched '{target_mod}' (TITLE_MODEL_MISMATCH)", evidence_sources, match_reasons + ["title_model_mismatch"]
 
         # 8. Contradictory cross-category contamination check
         if category:
@@ -599,6 +878,62 @@ class CandidateAnalyzerService:
             if any(c in cat_l for c in ["sanitary", "sink", "industrial", "electronic", "projector", "hardware", "furniture", "seating", "automotive"]):
                 if any(bad in text for bad in ["sneaker", "running shoe", "air max", "footwear", "nike", "przewalski", "wild horse", "bison herd", "yellowstone", "worksheets"]):
                     return ProductMatch.DIFFERENT_PRODUCT, 0.99, "Cross-category contamination rejected", ["cross_category"], ["category_isolation"]
+
+        # 8B. Generic comparison / multi-product roundup ambiguity guard:
+        # Prevent comparison blogs, buyer's guides, "ModelA vs ModelB" titles, or "Top N" roundups
+        # from being auto-promoted to VERIFIED solely because the target SKU appears in the page text.
+        title_l_cmp = (candidate.get("title") or "").lower()
+        url_l_cmp = (source_url or "").lower()
+        cmp_surface = title_l_cmp if is_official_domain else f"{title_l_cmp} {url_l_cmp}"
+        has_comparison_framing = bool(re.search(
+            r"(?:\bvs\.?\b|\bversus\b|\bcompar(?:e|ison|ed)\b|\bdifference between\b|\bwhich is better\b|"
+            r"\bhead[- ]to[- ]head\b|\balternatives? to\b|\btop\s+\d+\b|\bbuy(?:er'?s|ing)\s+guide\b|\broundup\b)",
+            cmp_surface,
+            re.IGNORECASE,
+        ))
+        competing_title_models = []
+        if target_mod and title_l_cmp and not is_official_domain:
+            clean_target_cmp = re.sub(r"[-_\s]+", "", target_mod.lower())
+            clean_art_cmp = re.sub(r"[-_\s]+", "", (article_number or "").lower())
+            own_name_tokens = {
+                re.sub(r"[-_\s]+", "", t.lower())
+                for t in re.split(r"[\s,/()]+", f"{product_name} {model_number} {article_number}")
+                if t.strip()
+            }
+            title_mod_tokens = re.findall(
+                r"(?<![a-zA-Z0-9])([a-zA-Z]{1,4}[-_]?\d{1,5}[a-zA-Z0-9-]*)(?![a-zA-Z0-9])",
+                title_l_cmp,
+            )
+            for tok in title_mod_tokens:
+                tok_clean = re.sub(r"[-_\s]+", "", tok.lower())
+                if tok_clean in NON_MODEL_ALNUM_TOKENS or len(tok_clean) < 3:
+                    continue
+                if re.match(r"^(?:iso|din|iec|astm|asme|ul)\d", tok.lower()):
+                    continue
+                if tok_clean == clean_target_cmp or (clean_art_cmp and tok_clean == clean_art_cmp):
+                    continue
+                if tok_clean in own_name_tokens or (clean_target_cmp.startswith(tok_clean) and len(tok_clean) <= 5):
+                    continue
+                if any(
+                    tok_clean.startswith(ot)
+                    and len(ot) >= 3
+                    and any(c.isalpha() for c in ot)
+                    and any(c.isdigit() for c in ot)
+                    for ot in own_name_tokens
+                ):
+                    continue
+                if is_exact_identifier_match(target_mod, tok):
+                    continue
+                if any(ch.isalpha() for ch in tok) and any(ch.isdigit() for ch in tok):
+                    competing_title_models.append(tok)
+        if has_comparison_framing or (len(competing_title_models) >= 1 and has_exact_article):
+            return (
+                ProductMatch.UNCERTAIN,
+                0.48,
+                "Comparison or multi-product roundup article references target alongside competing model(s) — manual verification required (COMPARISON_ARTICLE_AMBIGUITY)",
+                evidence_sources or ["comparison_article"],
+                match_reasons + ["comparison_article_ambiguity"],
+            )
 
         # --------------------------------------------------------------------
         # DECISION HIERARCHY (EXACT_ID_MATCH > STRONG_IDENTITY > UNCERTAIN)
@@ -651,25 +986,92 @@ class CandidateAnalyzerService:
         self,
         text: str,
         candidate: Dict[str, Any],
-        cand_type: CandidateType
-    ) -> Tuple[Viewpoint, float, str]:
+        cand_type: CandidateType,
+        identity: Optional[CanonicalProductIdentity] = None,
+        budget: Optional[Any] = None,
+        cancellation_check: Optional[Any] = None,
+    ) -> Tuple[Viewpoint, float, str, Dict[str, Any]]:
         """
-        Identifies the physical viewpoint shown in the image from candidate-owned evidence.
+        Identifies the physical viewpoint shown in the image from candidate-owned evidence and VLM analysis.
         Does NOT infer viewpoint from the retrieval query!
         """
         # If it's a technical drawing
         if cand_type == CandidateType.TECHNICAL_DRAWING:
-            return Viewpoint.TECHNICAL, 0.95, "technical_drawing_metadata"
+            return Viewpoint.TECHNICAL, 0.95, "technical_drawing_metadata", {
+                "is_product_photo": False,
+                "same_product": True,
+                "product_confidence": 0.85,
+                "view": "UNKNOWN",
+                "view_confidence": 0.0,
+                "visible_surfaces": [],
+                "ambiguous": False,
+                "explanation": "Technical drawing / dimensional schematic asset"
+            }
 
-        # Check candidate-owned evidence text (title, alt, snippet, path)
-        norm_text = re.sub(r"[\W_]+", " ", text)
-        for vp, kws in VIEWPOINT_KEYWORDS.items():
-            for kw in kws:
-                if re.search(r"\b" + re.escape(kw) + r"\b", norm_text):
-                    return vp, 0.85, "candidate_text_evidence"
+        # Check candidate-owned image and metadata using VLM service
+        img_input = candidate.get("local_path") or candidate.get("raw_bytes") or candidate.get("pil_image") or candidate.get("url")
+        prod_ctx = {
+            "brand": identity.raw_identity.brand if identity else "",
+            "name": identity.raw_identity.product_name if identity else "",
+            "model_number": (identity.raw_identity.model_number or identity.raw_identity.sku) if identity else "",
+            "category": identity.raw_identity.category if identity else ""
+        }
 
-        # Without candidate-owned evidence, return UNKNOWN (never guess or inherit from query!)
-        return Viewpoint.UNKNOWN, 0.0, "none"
+        vlm_res = VLMViewpointClassifier.classify(
+            image=img_input,
+            product_context=prod_ctx,
+            candidate_metadata=candidate,
+            budget=budget,
+            cancellation_check=cancellation_check,
+        )
+
+        v_view = vlm_res.view.value
+        # Check text keywords as secondary corroboration if VLM returned UNKNOWN but text has clear evidence
+        if v_view == "UNKNOWN" and not vlm_res.ambiguous:
+            norm_text = re.sub(r"[\W_]+", " ", text)
+            for vp, kws in VIEWPOINT_KEYWORDS.items():
+                for kw in kws:
+                    if re.search(r"\b" + re.escape(kw) + r"\b", norm_text):
+                        v_view = vp.value
+                        if v_view in ("REAR", "BACK"):
+                            v_view = "BACK"
+                        elif v_view in ("ISOMETRIC", "THREE_QUARTER"):
+                            v_view = "THREE_QUARTER"
+                        vlm_res.view = ViewLabel(v_view) if v_view in ViewLabel.__members__ else ViewLabel.UNKNOWN
+                        vlm_res.view_confidence = 0.85
+                        vlm_res.visible_surfaces = [v_view.lower()]
+                        break
+                if vlm_res.view != ViewLabel.UNKNOWN:
+                    break
+
+        # Map to Viewpoint enum
+        if v_view == "BACK":
+            vp_enum = Viewpoint.REAR
+        elif v_view == "THREE_QUARTER":
+            vp_enum = Viewpoint.THREE_QUARTER
+        elif any(re.search(r'\b' + re.escape(k) + r'\b', text) for k in ["detail view", "closeup", "close up"]):
+            vp_enum = Viewpoint.DETAIL
+        elif v_view in Viewpoint.__members__:
+            vp_enum = Viewpoint[v_view]
+        else:
+            vp_enum = Viewpoint.UNKNOWN
+
+        meta_dict = {
+            "is_product_photo": vlm_res.is_product_photo,
+            "same_product": vlm_res.same_product,
+            "product_confidence": vlm_res.product_confidence,
+            "view": "BACK" if v_view in ("BACK", "REAR") else ("THREE_QUARTER" if v_view in ("THREE_QUARTER", "ISOMETRIC") else v_view),
+            "view_confidence": vlm_res.view_confidence,
+            "visible_surfaces": vlm_res.visible_surfaces,
+            "ambiguous": vlm_res.ambiguous,
+            "explanation": vlm_res.explanation,
+            "vlm_available": getattr(vlm_res, "vlm_available", True),
+            "degraded": getattr(vlm_res, "degraded", False),
+            "degraded_reason": getattr(vlm_res, "degraded_reason", None)
+        }
+
+        vp_source = f"{vlm_res.source}_geometry"
+        return vp_enum, vlm_res.view_confidence, vp_source, meta_dict
 
     def _extract_visible_attributes(
         self,
@@ -769,7 +1171,15 @@ class CandidateAnalyzerService:
         if prod_match == ProductMatch.DIFFERENT_PRODUCT:
             return False, EvidenceValue.NONE, "Non-target product discarded"
 
-        if cand_type in [CandidateType.PACKAGING, CandidateType.IRRELEVANT, CandidateType.MANUAL_DOCUMENT, CandidateType.ACCESSORY]:
+        if cand_type in [
+            CandidateType.PACKAGING,
+            CandidateType.IRRELEVANT,
+            CandidateType.MANUAL_DOCUMENT,
+            CandidateType.ACCESSORY,
+            CandidateType.TUTORIAL_SCREENSHOT,
+            CandidateType.INFOGRAPHIC,
+            CandidateType.LOGO_BANNER
+        ]:
             return False, EvidenceValue.NONE, f"{cand_type.value} does not provide physical asset geometry"
 
         if prod_match == ProductMatch.UNCERTAIN:
@@ -799,7 +1209,7 @@ class CandidateAnalyzerService:
 
         # If viewpoint already exists, evaluate redundancy
         if viewpoint != Viewpoint.UNKNOWN and viewpoint in existing_viewpoints:
-            dino_sim = candidate.get("score") or candidate.get("dino_similarity")
+            dino_sim = self._extract_finite_similarity(candidate)
             if dino_sim is not None and dino_sim > 0.95:
                 return False, EvidenceValue.LOW, f"Redundant visual perspective with existing {viewpoint.value} reference (cosine > 0.95)"
             return True, EvidenceValue.MEDIUM, f"Supporting {viewpoint.value} viewpoint providing additional visual fidelity"
@@ -815,7 +1225,9 @@ class CandidateAnalyzerService:
 
 def evaluate_candidates_batch(
     candidates: List[Dict[str, Any]],
-    identity: Optional[CanonicalProductIdentity] = None
+    identity: Optional[CanonicalProductIdentity] = None,
+    budget: Optional[Any] = None,
+    cancellation_check: Optional[Any] = None,
 ) -> List[CandidateEvaluation]:
     """
     Evaluates an entire batch of candidates with intra-pool viewpoint coverage tracking.
@@ -828,7 +1240,9 @@ def evaluate_candidates_batch(
         evaluation = analyzer.analyze_candidate(
             candidate=cand,
             identity=identity,
-            existing_accepted_viewpoints=accepted_viewpoints
+            existing_accepted_viewpoints=accepted_viewpoints,
+            budget=budget,
+            cancellation_check=cancellation_check,
         )
         if evaluation.reconstruction_evidence:
             accepted_viewpoints.add(evaluation.verified_viewpoint)

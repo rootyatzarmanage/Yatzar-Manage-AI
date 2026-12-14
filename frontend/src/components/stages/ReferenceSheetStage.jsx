@@ -1,30 +1,33 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useProducts } from '../../context/ProductContext';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useProducts } from '../../context/productContextCore';
 import { renderDeterministicViews } from '../../services/multiViewRenderer';
-import { 
-  FileText, 
-  Download, 
-  ArrowLeft, 
-  Sparkles, 
-  CheckCircle2, 
-  Layers, 
-  Cpu, 
-  Box, 
-  RotateCw, 
-  Eye, 
-  ShieldCheck, 
-  Loader2, 
-  ExternalLink,
+import { downloadPipelineReport } from '../../services/reportGenerator';
+import { resolveAssetUrl, sanitizeDownloadFilename } from '../../utils/urlUtils';
+import {
+  FileText,
+  Download,
+  ArrowLeft,
+  Layers,
+  Box,
+  RotateCw,
+  ShieldCheck,
+  Loader2,
   Printer,
   Maximize2,
   X,
-  Clock
+  Clock,
 } from 'lucide-react';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:5000';
+const resolveImageUrl = (imgUrl) => resolveAssetUrl(imgUrl);
 
 export default function ReferenceSheetStage() {
-  const { activeProduct, updateActiveProduct, setCurrentStage } = useProducts();
+  const {
+    activeProduct,
+    updateActiveProduct,
+    setCurrentStage,
+    workflowMode,
+    automatedRunState,
+  } = useProducts();
   const sheetRef = useRef(null);
 
   const [rendering, setRendering] = useState(false);
@@ -32,50 +35,29 @@ export default function ReferenceSheetStage() {
   const [renderedViews, setRenderedViews] = useState(activeProduct?.renderedViews || null);
   const [previewModalImg, setPreviewModalImg] = useState(null);
 
-  // Helper to resolve local paths or relative URLs to accessible HTTP URLs
-  const resolveImageUrl = (imgUrl) => {
-    if (!imgUrl) return null;
-    const str = String(imgUrl).trim();
-    if (str.startsWith('http://') || str.startsWith('https://') || str.startsWith('data:')) {
-      return str;
-    }
-    const clean = str.replace(/^backend[\\/]/, '').replace(/^[A-Za-z]:[\\/].*?cache[\\/]/, 'cache/');
-    const slashClean = clean.startsWith('/') ? clean : `/${clean}`;
-    return `${API_BASE}${slashClean}`;
-  };
-
   // Determine true original photographic reference image for this 3D specification sheet
   const getReferenceImage = () => {
-    // 1. Exact model reference image that generated this 3D model
     if (activeProduct?.model_reference_url) {
       return activeProduct.model_reference_url;
     }
-
-    // 2. User's manually selected reference (if not a schematic diagram)
     const selRef = activeProduct?.selected_reference;
     if (selRef?.url && selRef?.target_evidence !== 'TECHNICAL_DRAWING' && selRef?.angle !== 'Technical View' && selRef?.verified_viewpoint !== 'TECHNICAL') {
       return selRef.url;
     }
-
-    // 3. Best verified reference if not a technical drawing
     const bestRef = activeProduct?.best_reference;
     if (bestRef?.url && bestRef?.target_evidence !== 'TECHNICAL_DRAWING' && bestRef?.angle !== 'Technical View' && bestRef?.verified_viewpoint !== 'TECHNICAL') {
       return bestRef.url;
     }
-
-    // 4. First verified photographic image from candidate pool
     const photoCandidate = (activeProduct?.scrapedImages || []).find(
-      img => img?.url && 
-             img?.status === 'VERIFIED' && 
-             img?.target_evidence !== 'TECHNICAL_DRAWING' && 
+      img => img?.url &&
+             img?.status === 'VERIFIED' &&
+             img?.target_evidence !== 'TECHNICAL_DRAWING' &&
              img?.angle !== 'Technical View' &&
              img?.verified_viewpoint !== 'TECHNICAL'
     );
     if (photoCandidate?.url) {
       return photoCandidate.url;
     }
-
-    // 5. Fallback
     return selRef?.url || bestRef?.url || activeProduct?.thumbnail || null;
   };
 
@@ -84,22 +66,7 @@ export default function ReferenceSheetStage() {
   const activeProductIdRef = useRef(activeProduct?.id);
   const activeModelUrlRef = useRef(activeProduct?.modelUrl);
 
-  // Sync rendered views whenever active product or modelUrl changes
-  useEffect(() => {
-    activeProductIdRef.current = activeProduct?.id;
-    activeModelUrlRef.current = activeProduct?.modelUrl;
-    setRenderedViews(activeProduct?.renderedViews || null);
-    setRenderError(null);
-  }, [activeProduct?.id, activeProduct?.modelUrl, activeProduct?.renderedViews]);
-
-  // Auto-render multi-views when modelUrl is available and views are not cached
-  useEffect(() => {
-    if (activeProduct?.modelUrl && !activeProduct?.renderedViews && !rendering) {
-      generateMultiViews();
-    }
-  }, [activeProduct?.id, activeProduct?.modelUrl, activeProduct?.renderedViews]);
-
-  const generateMultiViews = async () => {
+  const generateMultiViews = useCallback(async (signal = null) => {
     const currentId = activeProduct?.id;
     const currentModelUrl = activeProduct?.modelUrl;
     if (!currentModelUrl) {
@@ -111,20 +78,19 @@ export default function ReferenceSheetStage() {
     setRenderError(null);
 
     try {
-      const fullModelUrl = currentModelUrl.startsWith('http')
-        ? currentModelUrl
-        : `${API_BASE}${currentModelUrl}`;
-
-      const res = await renderDeterministicViews(fullModelUrl);
+      const fullModelUrl = resolveAssetUrl(currentModelUrl);
+      const res = await renderDeterministicViews(fullModelUrl, { signal });
+      if (signal?.aborted) return;
       if (activeProductIdRef.current === currentId) {
         setRenderedViews(res.views);
       }
       updateActiveProduct({
         renderedViews: res.views,
         renderedDimensions: res.dimensions,
-        referenceSheetGeneratedAt: res.renderedAt
+        referenceSheetGeneratedAt: res.renderedAt,
       });
     } catch (err) {
+      if (signal?.aborted) return;
       console.error('Multi-view rendering failed:', err);
       if (activeProductIdRef.current === currentId) {
         setRenderError(`Multi-view rendering failed: ${err.message}`);
@@ -134,21 +100,47 @@ export default function ReferenceSheetStage() {
         setRendering(false);
       }
     }
-  };
+  }, [activeProduct?.id, activeProduct?.modelUrl, updateActiveProduct]);
+
+  useEffect(() => {
+    activeProductIdRef.current = activeProduct?.id;
+    activeModelUrlRef.current = activeProduct?.modelUrl;
+    setRenderedViews(activeProduct?.renderedViews || null);
+    setRenderError(null);
+  }, [activeProduct?.id, activeProduct?.modelUrl, activeProduct?.renderedViews]);
+
+  useEffect(() => {
+    if (!activeProduct?.modelUrl || activeProduct?.renderedViews || rendering) return undefined;
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    generateMultiViews(ctrl?.signal || null);
+    return () => {
+      try { ctrl?.abort(); } catch { /* ignore */ }
+    };
+  }, [activeProduct?.id, activeProduct?.modelUrl, activeProduct?.renderedViews, rendering, generateMultiViews]);
 
   const handleDownloadSheet = () => {
     window.print();
   };
 
+  const handleDownloadReport = () => {
+    downloadPipelineReport({
+      product: activeProduct,
+      workflowMode: activeProduct?.workflowMode || workflowMode || 'img23d_scraped',
+      pipelineMode: activeProduct?.workflowMode === 'all_4' ? 'automated' : 'single',
+      automatedRunState,
+      validationResult: activeProduct?.validationResult,
+      renderedViews: renderedViews || activeProduct?.renderedViews
+    });
+  };
+
   const handleDownloadGLB = () => {
     if (!activeProduct?.modelUrl) return;
-    const fullUrl = activeProduct.modelUrl.startsWith('http') 
-      ? activeProduct.modelUrl 
-      : `${API_BASE}${activeProduct.modelUrl}`;
-    
+    const fullUrl = resolveAssetUrl(activeProduct.modelUrl);
+    if (!fullUrl) return;
+
     const link = document.createElement('a');
     link.href = fullUrl;
-    link.download = `${(activeProduct?.name || 'product_model').toLowerCase().replace(/[^a-z0-9]/g, '_')}.glb`;
+    link.download = sanitizeDownloadFilename(activeProduct?.name || 'product_model', 'glb');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -220,6 +212,15 @@ export default function ReferenceSheetStage() {
           </button>
 
           <button
+            onClick={handleDownloadReport}
+            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-500/10 hover:bg-brand-100 dark:hover:bg-brand-500/20 border border-brand-200 dark:border-brand-500/30 rounded-xl transition-colors cursor-pointer"
+            title="Download complete pipeline audit report HTML"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Download Pipeline Report</span>
+          </button>
+
+          <button
             onClick={handleDownloadSheet}
             className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98]"
           >
@@ -231,8 +232,26 @@ export default function ReferenceSheetStage() {
 
       {/* Render Error Alert */}
       {renderError && (
-        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
-          <span>{renderError}</span>
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs flex flex-wrap items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold">{renderError}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={generateMultiViews}
+              disabled={rendering}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium text-xs transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            >
+              <RotateCw className={`w-3.5 h-3.5 ${rendering ? 'animate-spin' : ''}`} />
+              <span>Retry Render</span>
+            </button>
+            <button
+              onClick={() => window.location.reload()}
+              className="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/60 dark:hover:bg-rose-800 text-rose-800 dark:text-rose-200 font-medium text-xs transition-colors"
+            >
+              Reload Page
+            </button>
+          </div>
         </div>
       )}
 
@@ -360,11 +379,17 @@ export default function ReferenceSheetStage() {
             <div className="p-3 rounded-xl bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] text-[11px] space-y-1">
               <div className="flex items-center justify-between">
                 <span className="text-[#64748B] dark:text-[#8D9CB8]">Mesh Geometry</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">Watertight 3D Solid</span>
+                <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                  {(activeProduct?.meshStats?.watertight ?? activeProduct?.meshStats?.is_watertight) === true
+                    ? 'Watertight Manifold'
+                    : (activeProduct?.meshStats?.watertight ?? activeProduct?.meshStats?.is_watertight) === false
+                    ? 'Non-watertight Mesh'
+                    : 'Unverified Topology'}
+                </span>
               </div>
               <div className="flex items-center justify-between text-[10px] text-[#64748B] dark:text-[#8D9CB8]">
-                <span>Vertices: {activeProduct?.meshStats?.vertices?.toLocaleString() || '56,128'}</span>
-                <span>Triangles: {activeProduct?.meshStats?.triangles?.toLocaleString() || '112,256'}</span>
+                <span>Vertices: {(activeProduct?.meshStats?.vertices ?? activeProduct?.meshStats?.vertex_count)?.toLocaleString() || 'N/A'}</span>
+                <span>Triangles: {(activeProduct?.meshStats?.triangles ?? activeProduct?.meshStats?.face_count ?? activeProduct?.meshStats?.faces)?.toLocaleString() || 'N/A'}</span>
               </div>
             </div>
 

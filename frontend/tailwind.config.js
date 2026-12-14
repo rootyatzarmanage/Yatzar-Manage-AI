@@ -17,15 +17,15 @@ export default {
           700: '#2A3FCD',
         },
         dark: {
-          bg: '#0B1120',         // Deep obsidian background
-          surface: '#0E172E',    // Sidebar / Header surface
-          card: '#131E3D',       // TailAdmin Dark Card
-          cardHover: '#172449',
-          border: '#1E2C52',     // Crisp dark border
-          borderLight: '#263765',
-          text: '#FFFFFF',
-          muted: '#8D9CB8',
-          input: '#0F1832',
+          bg: '#080B11',         // Remastered deep obsidian background
+          surface: '#0D121F',    // Sleek sidebar / header surface
+          card: '#111726',       // Modern onyx dark card
+          cardHover: '#162035',
+          border: 'rgba(255, 255, 255, 0.08)',     // Crisp delicate dark border
+          borderLight: 'rgba(255, 255, 255, 0.12)',
+          text: '#F8FAFC',
+          muted: '#94A3B8',
+          input: '#090D16',
         },
         light: {
           bg: '#F1F5F9',

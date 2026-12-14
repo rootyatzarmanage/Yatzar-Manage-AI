@@ -9,6 +9,7 @@ manufacturer identifiers (suitable for Tier 1 public search).
 
 import re
 import urllib.parse
+from enum import Enum
 from typing import Optional, Dict, Any, List, Set, Tuple
 from pydantic import BaseModel, Field
 
@@ -30,6 +31,42 @@ INTERNAL_SLUG_PATTERN = re.compile(
 WORD_SLUG_PATTERN = re.compile(r"^[a-z]+(-[a-z]+){2,}$")
 # Matches small pure integers that look like autoincrement primary keys (1 to 5 digits)
 SMALL_INTEGER_PATTERN = re.compile(r"^\d{1,5}$")
+# Obvious sequential / repeating numeric placeholders that are unsafe even with OEM field provenance
+PLACEHOLDER_NUMERIC_IDS: Set[str] = {
+    "000", "0000", "00000",
+    "111", "1111", "11111",
+    "123", "1234", "12345",
+    "999", "9999", "99999",
+}
+MANUFACTURER_OEM_FIELDS: Set[str] = {
+    "article_number",
+    "model_number",
+    "part_number",
+    "manufacturer_confirmed",
+}
+
+
+class IdentifierProvenance(str, Enum):
+    """Explicit verification & origin tier for product identifiers (CR2-002)."""
+    MANUFACTURER_CONFIRMED = "manufacturer_confirmed"
+    USER_SUPPLIED = "user_supplied"
+    INFERRED = "inferred"
+    CONFLICTING = "conflicting"
+    UNVERIFIED = "unverified"
+    REJECTED_INTERNAL = "rejected_internal"
+
+
+class IdentifierResolution(BaseModel):
+    """Structured result separating syntactic validity from provenance verification."""
+    identifier: Optional[str] = None
+    syntactically_valid: bool = False
+    verified: bool = False
+    provenance: IdentifierProvenance = IdentifierProvenance.UNVERIFIED
+    source_field: Optional[str] = None
+    strict_provenance: bool = True
+    corroborating_signals: List[str] = Field(default_factory=list)
+    conflicts: List[str] = Field(default_factory=list)
+    reason: str = ""
 
 # Blacklisted generic placeholder terms
 GENERIC_PLACEHOLDERS: Set[str] = {
@@ -139,6 +176,9 @@ class CanonicalProductIdentity(BaseModel):
     canonical_brand: Optional[str] = None
     canonical_product_name: str = ""
     canonical_model: Optional[str] = None
+    canonical_model_provenance: str = IdentifierProvenance.UNVERIFIED.value
+    canonical_model_verified: bool = False
+    identifier_resolution: Optional[Dict[str, Any]] = None
     canonical_category: Optional[str] = None
     canonical_attributes: Dict[str, Any] = Field(default_factory=dict)
     source_domains: List[str] = Field(default_factory=list)
@@ -146,24 +186,22 @@ class CanonicalProductIdentity(BaseModel):
     raw_identity: ProductIdentity = Field(default_factory=ProductIdentity)
 
 
-def is_safe_manufacturer_identifier(token: Optional[str]) -> bool:
+def is_safe_manufacturer_identifier(
+    token: Optional[str],
+    field_provenance: Optional[str] = None,
+    has_corroboration: bool = False,
+) -> bool:
     """
-    Evaluates whether an identifier string is a genuine, verified manufacturer identifier
-    safe for public search engine queries (Tier 1).
+    Evaluates whether an identifier string is a genuine, safe manufacturer identifier
+    for public search engine queries (Tier 1).
 
-    Rejects:
-    - None / empty strings
-    - Generic placeholder strings ("N/A", "NONE", "PROD-GEN-01", etc.)
-    - Internal database prefix conventions (e.g. "PROD-IPHONE-08", "INTERNAL-1234", "ASSET-99")
-    - Synthetic database slugs (e.g. "prod_123_temp")
-    - Standard UUIDs (e.g. "8f7b3c2e-4d1a-4f5b-9c12-3e4f5a6b7c8d")
-    - Hex hash digests (MD5, SHA, Mongo ObjectID)
-    - Pure tiny integer keys (< 4 digits like "1", "12", "123")
-    - Extremely short (< 2 chars) or long (> 60 chars) strings
-
-    Accepts:
-    - Standard alphanumeric model numbers ("A3102", "LS740HD", "AL-HEX-9000", "EOB8S39Z")
-    - Standard manufacturer article numbers / EANs ("43218000", "0280158040", "10294")
+    CR2-001:
+    - Rejects internal keys, UUIDs, hex hashes, placeholders, internal prefixes/slugs.
+    - Pure numeric tokens of 1-5 digits remain rejected by default (to block DB primary keys
+      and placeholders such as "12345" or "42").
+    - Legitimate 3-5 digit non-placeholder manufacturer codes (e.g. "10294") ARE accepted
+      only when supplied in an explicit OEM field (`article_number`, `model_number`, `part_number`,
+      or `manufacturer_confirmed`) AND backed by corroborating evidence (`has_corroboration=True`).
     """
     if not token or not isinstance(token, str):
         return False
@@ -196,8 +234,16 @@ def is_safe_manufacturer_identifier(token: Optional[str]) -> bool:
     if WORD_SLUG_PATTERN.match(cleaned):
         return False
 
-    # Reject tiny integers (1-5 digits) that look like autoincrement DB keys
+    # Pure small integer handling (1-5 digits)
     if SMALL_INTEGER_PATTERN.match(cleaned):
+        if len(cleaned) < 3 or cleaned in PLACEHOLDER_NUMERIC_IDS:
+            return False
+        prov = (field_provenance or "").strip().lower()
+        # Reject repeated identical digits like "222", "7777", sequential "23456"
+        if len(set(cleaned)) == 1 or cleaned in "0123456789":
+            return False
+        if prov in MANUFACTURER_OEM_FIELDS and has_corroboration:
+            return True
         return False
 
     # Must contain at least one alphanumeric character
@@ -207,54 +253,220 @@ def is_safe_manufacturer_identifier(token: Optional[str]) -> bool:
     return True
 
 
-def normalize_manufacturer_identifier(token: Optional[str]) -> Optional[str]:
-    """
-    Sanitizes and normalizes a verified manufacturer identifier token.
-    Returns None if the token fails safety verification.
-    """
-    if not is_safe_manufacturer_identifier(token):
-        return None
-    return token.strip().strip('"').strip("'")
+def _normalize_id_cmp(token: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (token or "").lower())
 
 
-def extract_verified_manufacturer_identifier(
+def resolve_manufacturer_identifier(
     model_number: Optional[str] = None,
     part_number: Optional[str] = None,
     article_number: Optional[str] = None,
     sku: Optional[str] = None,
     product_id: Optional[str] = None,
-    strict_provenance: bool = True
-) -> Optional[str]:
+    brand: Optional[str] = None,
+    manufacturer: Optional[str] = None,
+    product_name: Optional[str] = None,
+    source_urls: Optional[List[str]] = None,
+    strict_provenance: bool = True,
+) -> IdentifierResolution:
     """
-    Extracts the highest-confidence verified manufacturer identifier based strictly
-    on field provenance:
+    Resolves and classifies a product's manufacturer identifier while separating syntactic
+    validity from provenance certainty (CR2-001, CR2-002, CR2-003).
 
-    1. article_number (Direct manufacturer article/catalog number, e.g. 43218000)
-    2. model_number (Highest confidence for commercial/electronic/consumer goods, e.g. A3102, LS740HD, 43218000)
-    3. part_number (Highest confidence for industrial/mechanical/hardware goods, e.g. AL-HEX-9000)
-    4. sku (Validated against manufacturer identifier rules)
-
-    NOTE: `product_id` is an internal identifier and is NEVER used by itself as a manufacturer identifier.
-    However, a valid manufacturer identifier is NOT rejected merely because product_id happens to equal it
-    (e.g. when an application intentionally uses the OEM SKU/model number as the product's primary key).
+    Provenance tiers:
+    - MANUFACTURER_CONFIRMED: Safe OEM identifier backed by official source URL/domain + brand/title.
+    - USER_SUPPLIED: Safe explicit OEM identifier (`article_number`/`model_number`/`part_number`, or
+      corroborated alphanumeric `sku`).
+    - INFERRED: Heuristic candidate extracted from `product_name` when no explicit OEM field passes
+      (only emitted when `strict_provenance=False`; never treated as verified).
+    - CONFLICTING: Explicit OEM fields contradict each other (e.g. conflicting article vs model).
+    - REJECTED_INTERNAL: Identifier exists only as an internal DB key (`product_id`) or unsafe token.
+    - UNVERIFIED: Syntactically valid or short numeric token lacking required provenance/corroboration.
     """
-    # 1. Article number check
-    if article_number and is_safe_manufacturer_identifier(article_number):
-        return normalize_manufacturer_identifier(article_number)
+    corroborators: List[str] = []
+    if brand and brand.strip() and brand.strip().upper() not in GENERIC_PLACEHOLDERS:
+        corroborators.append("brand")
+    if manufacturer and manufacturer.strip() and manufacturer.strip().upper() not in GENERIC_PLACEHOLDERS:
+        corroborators.append("manufacturer")
+    clean_pname = (product_name or "").strip()
+    pname_non_generic = [
+        t for t in re.split(r"[\s_-]+", clean_pname.lower())
+        if len(t) >= 2 and t not in {
+            "generic", "test", "asset", "sample", "temp", "mock",
+            "demo", "custom", "item", "product", "untitled", "uploaded",
+        }
+    ]
+    if clean_pname and clean_pname.upper() not in GENERIC_PLACEHOLDERS and pname_non_generic:
+        corroborators.append("product_name")
+    valid_urls = [u for u in (source_urls or []) if isinstance(u, str) and u.strip().startswith("http")]
+    if valid_urls:
+        corroborators.append("official_source_url")
 
-    # 2. Model number check
-    if model_number and is_safe_manufacturer_identifier(model_number):
-        return normalize_manufacturer_identifier(model_number)
+    has_strong_brand_or_url = bool({"brand", "manufacturer", "official_source_url"} & set(corroborators))
+    has_brand_or_name_corroboration = bool(
+        {"brand", "manufacturer", "product_name", "official_source_url"} & set(corroborators)
+    )
+    has_official_source = "official_source_url" in corroborators and (
+        "brand" in corroborators or "manufacturer" in corroborators or "product_name" in corroborators
+    )
 
-    # 3. Part number check
-    if part_number and is_safe_manufacturer_identifier(part_number):
-        return normalize_manufacturer_identifier(part_number)
+    # Check ordered candidate fields
+    candidates: List[Tuple[str, Optional[str]]] = [
+        ("article_number", article_number),
+        ("model_number", model_number),
+        ("part_number", part_number),
+        ("sku", sku),
+    ]
 
-    # 4. SKU check (only if safe manufacturer identifier)
-    if sku and is_safe_manufacturer_identifier(sku):
-        return normalize_manufacturer_identifier(sku)
+    syntactically_valid_entries: List[Tuple[str, str, bool]] = []
+    rejected_internal_fields: List[str] = []
+    product_id_norm = _normalize_id_cmp(product_id or "")
 
-    return None
+    for field_name, raw_val in candidates:
+        if not raw_val or not isinstance(raw_val, str) or not raw_val.strip():
+            continue
+        cleaned = raw_val.strip().strip('"').strip("'")
+        is_short_numeric = bool(SMALL_INTEGER_PATTERN.match(cleaned))
+        equals_internal_id = bool(product_id_norm and _normalize_id_cmp(cleaned) == product_id_norm)
+        # A 1-5 digit integer matching `product_id` without brand/manufacturer/URL confirmation is treated as an echoed DB key.
+        short_num_corroborated = has_brand_or_name_corroboration and not (
+            equals_internal_id and not has_strong_brand_or_url
+        )
+        safe_with_prov = is_safe_manufacturer_identifier(
+            cleaned,
+            field_provenance=field_name,
+            has_corroboration=(short_num_corroborated if is_short_numeric else (has_brand_or_name_corroboration or not strict_provenance)),
+        )
+        if safe_with_prov:
+            syntactically_valid_entries.append((field_name, cleaned, is_short_numeric))
+        elif is_short_numeric or INTERNAL_PREFIX_PATTERN.match(cleaned) or UUID_PATTERN.match(cleaned):
+            rejected_internal_fields.append(f"{field_name}:{cleaned}")
+
+    # Conflict detection among explicit OEM fields (article, model, part)
+    conflicts: List[str] = []
+    oem_norms: List[Tuple[str, str, str]] = [
+        (fn, val, _normalize_id_cmp(val))
+        for fn, val, _ in syntactically_valid_entries
+        if fn in {"article_number", "model_number", "part_number"}
+    ]
+    if len(oem_norms) >= 2:
+        base_fn, base_val, base_norm = oem_norms[0]
+        for other_fn, other_val, other_norm in oem_norms[1:]:
+            if not base_norm or not other_norm:
+                continue
+            if base_norm != other_norm and base_norm not in other_norm and other_norm not in base_norm:
+                conflicts.append(f"{base_fn}='{base_val}' conflicts with {other_fn}='{other_val}'")
+
+    if conflicts:
+        primary_val = oem_norms[0][1]
+        return IdentifierResolution(
+            identifier=None if strict_provenance else primary_val,
+            syntactically_valid=True,
+            verified=False,
+            provenance=IdentifierProvenance.CONFLICTING,
+            source_field=oem_norms[0][0],
+            strict_provenance=strict_provenance,
+            corroborating_signals=corroborators,
+            conflicts=conflicts,
+            reason="; ".join(conflicts),
+        )
+
+    # Evaluate selected candidate under provenance strictness
+    for field_name, cleaned, is_short_numeric in syntactically_valid_entries:
+        # Strict provenance rules:
+        # 1. `sku` is retailer/catalog-side unless corroborated by OEM context or contains non-internal alphanumeric code
+        if field_name == "sku":
+            sku_pure_numeric = bool(re.match(r"^\d+$", cleaned))
+            sku_equals_internal = bool(product_id_norm and _normalize_id_cmp(cleaned) == product_id_norm and not has_brand_or_name_corroboration)
+            if strict_provenance and ((sku_pure_numeric and not has_brand_or_name_corroboration) or sku_equals_internal):
+                continue
+
+        # 2. Short 3-5 digit OEM numbers require explicit corroboration in strict mode
+        if is_short_numeric and strict_provenance and not has_brand_or_name_corroboration:
+            continue
+
+        provenance = (
+            IdentifierProvenance.MANUFACTURER_CONFIRMED
+            if has_official_source
+            else IdentifierProvenance.USER_SUPPLIED
+        )
+        # An uncorroborated `sku` allowed under strict_provenance=False remains UNVERIFIED rather than USER_SUPPLIED verified OEM
+        verified_flag = not (is_short_numeric and not has_brand_or_name_corroboration) and not (
+            field_name == "sku" and re.match(r"^\d+$", cleaned) and not has_brand_or_name_corroboration
+        )
+        return IdentifierResolution(
+            identifier=cleaned,
+            syntactically_valid=True,
+            verified=verified_flag,
+            provenance=provenance if verified_flag else IdentifierProvenance.UNVERIFIED,
+            source_field=field_name,
+            strict_provenance=strict_provenance,
+            corroborating_signals=corroborators,
+            conflicts=[],
+            reason=(
+                f"Resolved from '{field_name}' with provenance '{provenance.value}'"
+                if verified_flag
+                else f"Relaxed provenance accepted '{field_name}' without full corroboration"
+            ),
+        )
+
+    # Check if caller provided an uncorroborated syntactic match rejected by strict_provenance
+    for field_name, raw_val in candidates:
+        if not raw_val or not isinstance(raw_val, str) or not raw_val.strip():
+            continue
+        cleaned = raw_val.strip().strip('"').strip("'")
+        if field_name in MANUFACTURER_OEM_FIELDS and SMALL_INTEGER_PATTERN.match(cleaned):
+            if is_safe_manufacturer_identifier(cleaned, field_provenance=field_name, has_corroboration=True):
+                # Syntactically valid short numeric OEM identifier, but rejected under strict_provenance for lack of corroboration
+                return IdentifierResolution(
+                    identifier=None,
+                    syntactically_valid=True,
+                    verified=False,
+                    provenance=IdentifierProvenance.UNVERIFIED,
+                    source_field=field_name,
+                    strict_provenance=strict_provenance,
+                    corroborating_signals=corroborators,
+                    reason=f"Short numeric identifier '{cleaned}' in '{field_name}' requires corroborating brand/product context under strict_provenance",
+                )
+
+    # Non-strict mode: allow cautious inference of alphanumeric model code from product_name (tagged INFERRED, verified=False)
+    if not strict_provenance and clean_pname:
+        inferred_matches = re.findall(r"\b([A-Za-z]{1,6}[-_]?\d{2,6}[A-Za-z0-9-]*)\b", clean_pname)
+        for cand_tok in inferred_matches:
+            if is_safe_manufacturer_identifier(cand_tok):
+                return IdentifierResolution(
+                    identifier=cand_tok,
+                    syntactically_valid=True,
+                    verified=False,
+                    provenance=IdentifierProvenance.INFERRED,
+                    source_field="product_name",
+                    strict_provenance=False,
+                    corroborating_signals=corroborators,
+                    reason=f"Inferred candidate model token '{cand_tok}' from product_name (strict_provenance=False; unverified)",
+                )
+
+    # Check if only product_id / rejected internal token existed
+    if product_id and str(product_id).strip() and not any(v and str(v).strip() for _, v in candidates):
+        return IdentifierResolution(
+            identifier=None,
+            syntactically_valid=False,
+            verified=False,
+            provenance=IdentifierProvenance.REJECTED_INTERNAL,
+            source_field="product_id",
+            strict_provenance=strict_provenance,
+            corroborating_signals=corroborators,
+            reason="Only internal product_id supplied; internal identifiers are never promoted to manufacturer identifiers",
+        )
+
+    return IdentifierResolution(
+        identifier=None,
+        syntactically_valid=False,
+        verified=False,
+        provenance=IdentifierProvenance.REJECTED_INTERNAL if rejected_internal_fields else IdentifierProvenance.UNVERIFIED,
+        strict_provenance=strict_provenance,
+        corroborating_signals=corroborators,
+        reason="No valid manufacturer identifier resolved under current provenance policy",
+    )
 
 
 def extract_brand_or_manufacturer(
@@ -373,14 +585,20 @@ def normalize_product_identity(identity: ProductIdentity) -> CanonicalProductIde
         category=identity.category or ""
     )
 
-    # 2. Manufacturer Identifier Extraction
-    mfr_id = extract_verified_manufacturer_identifier(
+    # 2. Manufacturer Identifier Resolution with Explicit Provenance (CR2-001/002/003)
+    id_res = resolve_manufacturer_identifier(
         model_number=identity.model_number,
         part_number=identity.part_number,
         article_number=identity.article_number,
         sku=identity.sku,
-        product_id=identity.internal_id
+        product_id=identity.internal_id,
+        brand=brand,
+        manufacturer=identity.manufacturer,
+        product_name=identity.product_name,
+        source_urls=identity.source_urls,
+        strict_provenance=True,
     )
+    mfr_id = id_res.identifier
 
     # 3. Product Name Normalization
     raw_name = (identity.product_name or "").strip()
@@ -422,6 +640,9 @@ def normalize_product_identity(identity: ProductIdentity) -> CanonicalProductIde
         canonical_brand=brand,
         canonical_product_name=clean_name,
         canonical_model=mfr_id,
+        canonical_model_provenance=id_res.provenance.value,
+        canonical_model_verified=id_res.verified,
+        identifier_resolution=id_res.model_dump(),
         canonical_category=clean_cat,
         canonical_attributes=extracted_attrs,
         source_domains=source_domains,

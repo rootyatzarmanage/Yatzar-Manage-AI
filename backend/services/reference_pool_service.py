@@ -9,7 +9,6 @@ Autonomous post-verification reference curation layer:
   5. Preserves full provenance and telemetry for auditability and future Cycle-2 gap analysis.
 """
 
-import math
 import hashlib
 import logging
 from typing import List, Dict, Any, Optional, Set, Tuple
@@ -20,15 +19,12 @@ import numpy as np
 
 from services.candidate_analyzer_service import (
     CandidateEvaluation,
-    ProductMatch,
     CandidateType,
     Viewpoint,
     EvidenceValue
 )
 from services.variant_policy import (
-    VariantEvidence,
     VariantState,
-    VariantSource,
     TargetVariantDefinition
 )
 from services.dinov2_service import DinoV2Engine
@@ -94,6 +90,7 @@ class CuratedReferencePool(BaseModel):
     Final curated reference pool payload delivered to 3D reconstruction and the API.
     """
     selected_references: List[Dict[str, Any]] = Field(default_factory=list)
+    selected_views: List[str] = Field(default_factory=list, description="Phase 1 selected reference paths or URLs")
     suppressed_duplicates: List[Dict[str, Any]] = Field(default_factory=list)
     suppressed_redundant_candidates: List[Dict[str, Any]] = Field(default_factory=list)
     rejected_semantic_candidates: List[Dict[str, Any]] = Field(default_factory=list)
@@ -131,7 +128,8 @@ class ReferencePoolCurationService:
         max_candidates: int = 12,
         seed_vector: Optional[np.ndarray] = None,
         excluded_candidate_ids: Optional[Set[str]] = None,
-        target_variant: Optional[TargetVariantDefinition] = None
+        target_variant: Optional[TargetVariantDefinition] = None,
+        require_product_photo: bool = False
     ) -> CuratedReferencePool:
         """
         Executes reference pool curation:
@@ -153,8 +151,8 @@ class ReferencePoolCurationService:
         # Step 1: Pair candidates with their semantic evaluations
         # --------------------------------------------------------------------
         paired_items: List[Tuple[Dict[str, Any], CandidateEvaluation]] = []
-        seen_urls: Set[str] = set()
-        seen_byte_hashes: Set[str] = set()
+        seen_urls: Dict[str, str] = {}
+        seen_byte_hashes: Dict[str, str] = {}
 
         for c, eval_obj in zip(candidates, evaluations):
             cand_id = str(c.get("id") or "")
@@ -164,27 +162,35 @@ class ReferencePoolCurationService:
             # Exact URL duplicate suppression
             norm_url = str(c.get("url") or "").strip().lower()
             if norm_url and norm_url in seen_urls:
+                canonical_id = seen_urls[norm_url]
                 telemetry.exact_duplicates_suppressed += 1
                 telemetry.suppression_reasons[cand_id] = "EXACT_DUPLICATE_URL"
                 c_copy = dict(c)
                 c_copy["suppression_reason"] = "EXACT_DUPLICATE_URL"
+                c_copy["duplicate_of"] = canonical_id
+                c_copy["duplicate_type"] = "url_duplicate"
+                c_copy["duplicate_similarity"] = 1.0
                 suppressed_duplicates.append(c_copy)
                 continue
             if norm_url:
-                seen_urls.add(norm_url)
+                seen_urls[norm_url] = cand_id
 
             # Exact byte hash duplicate suppression (if raw_bytes available)
             raw_b = c.get("raw_bytes")
             if raw_b:
                 b_hash = hashlib.md5(raw_b).hexdigest()
                 if b_hash in seen_byte_hashes:
+                    canonical_id = seen_byte_hashes[b_hash]
                     telemetry.exact_duplicates_suppressed += 1
                     telemetry.suppression_reasons[cand_id] = "EXACT_DUPLICATE_BYTES"
                     c_copy = dict(c)
                     c_copy["suppression_reason"] = "EXACT_DUPLICATE_BYTES"
+                    c_copy["duplicate_of"] = canonical_id
+                    c_copy["duplicate_type"] = "byte_hash_duplicate"
+                    c_copy["duplicate_similarity"] = 1.0
                     suppressed_duplicates.append(c_copy)
                     continue
-                seen_byte_hashes.add(b_hash)
+                seen_byte_hashes[b_hash] = cand_id
 
             paired_items.append((c, eval_obj))
 
@@ -195,6 +201,36 @@ class ReferencePoolCurationService:
 
         for c, eval_obj in paired_items:
             cand_id = str(c.get("id") or "")
+            # Phase 1: Product-Photo & Identity Gate
+            if require_product_photo and not getattr(eval_obj, "is_product_photo", True):
+                telemetry.semantically_rejected_candidates += 1
+                telemetry.suppression_reasons[cand_id] = "NON_PRODUCT_PHOTO"
+                c_copy = dict(c)
+                c_copy["rejection_reason"] = "Rejected non-product photo: Technical drawings and schematics cannot be used as 3D reconstruction references"
+                rejected_semantic.append(c_copy)
+                continue
+
+            if not getattr(eval_obj, "same_product", True):
+                telemetry.semantically_rejected_candidates += 1
+                telemetry.suppression_reasons[cand_id] = f"SEMANTIC_REJECTED_{eval_obj.product_match.value}"
+                c_copy = dict(c)
+                c_copy["rejection_reason"] = eval_obj.rejection_reason or "Rejected: Different product or SKU"
+                rejected_semantic.append(c_copy)
+                continue
+
+            # HARD SAFETY BOUNDARY: Unsplit composite multi-view images MUST NEVER enter eligible references
+            is_comp = bool(c.get("is_composite", False)) or bool(getattr(eval_obj, "is_composite", False))
+            is_derived = bool(c.get("derived_from_composite", False)) or bool(getattr(eval_obj, "derived_from_composite", False))
+            is_manual = bool(c.get("manual_adjustment", False))
+
+            if is_comp and not is_derived and not is_manual:
+                telemetry.semantically_rejected_candidates += 1
+                telemetry.suppression_reasons[cand_id] = "COMPOSITE_IMAGE_UNSPLIT"
+                c_copy = dict(c)
+                c_copy["rejection_reason"] = "Rejected unsplit composite image: Image contains multiple product views and cannot be used directly as a 3D reconstruction reference"
+                rejected_semantic.append(c_copy)
+                continue
+
             # Reconstruction evidence flag is the primary semantic validity gate
             if eval_obj.reconstruction_evidence:
                 eligible_items.append((c, eval_obj))
@@ -210,19 +246,53 @@ class ReferencePoolCurationService:
         # Step 3: Adaptive Diversity-Aware Marginal Utility Selection
         # --------------------------------------------------------------------
         selected_pairs: List[Tuple[Dict[str, Any], CandidateEvaluation]] = []
-        selected_vectors: List[np.ndarray] = []
+        selected_vectors: List[Tuple[str, np.ndarray]] = []
         covered_viewpoints: Counter = Counter()
 
-        # If eligible items <= max_candidates, accept all without artificial truncation
+        def _find_near_duplicate(cand: Dict[str, Any], ev: CandidateEvaluation) -> Optional[Tuple[str, float]]:
+            vec = cand.get("cls_vector")
+            if vec is None or not selected_vectors:
+                return None
+            # Never suppress distinct technical schematics/spare-part diagrams or genuinely novel orthogonal viewpoints
+            if ev.candidate_type in [CandidateType.TECHNICAL_DRAWING, CandidateType.SPARE_PART]:
+                return None
+            vp_local = ev.verified_viewpoint
+            if vp_local != Viewpoint.UNKNOWN and covered_viewpoints.get(vp_local, 0) == 0:
+                return None
+            best_cid = None
+            best_sim = -1.0
+            for sel_cid, sel_vec in selected_vectors:
+                sim = DinoV2Engine.cosine_similarity(vec, sel_vec)
+                if sim > best_sim:
+                    best_sim = sim
+                    best_cid = sel_cid
+            if best_cid and best_sim >= cls.NEAR_DUPLICATE_THRESHOLD:
+                return best_cid, round(float(best_sim), 3)
+            return None
+
+        # If eligible items <= max_candidates, accept non-duplicate candidates without artificial truncation
         if len(eligible_items) <= max_candidates:
             for c, eval_obj in eligible_items:
                 cand_id = str(c.get("id") or "")
+                dup_hit = _find_near_duplicate(c, eval_obj)
+                if dup_hit is not None:
+                    canonical_id, dup_sim = dup_hit
+                    telemetry.near_duplicates_suppressed += 1
+                    telemetry.suppression_reasons[cand_id] = f"NEAR_DUPLICATE_{dup_sim}"
+                    c_copy = dict(c)
+                    c_copy["suppression_reason"] = f"NEAR_DUPLICATE_{dup_sim}"
+                    c_copy["duplicate_of"] = canonical_id
+                    c_copy["duplicate_type"] = "near_visual_duplicate"
+                    c_copy["duplicate_similarity"] = dup_sim
+                    suppressed_duplicates.append(c_copy)
+                    continue
+
                 selected_pairs.append((c, eval_obj))
                 vp = eval_obj.verified_viewpoint
                 _, reason = cls._compute_marginal_utility(
                     candidate=c,
                     eval_obj=eval_obj,
-                    selected_vectors=selected_vectors,
+                    selected_vectors=[v for _, v in selected_vectors],
                     covered_viewpoints=covered_viewpoints,
                     seed_vector=seed_vector,
                     target_variant=target_variant
@@ -230,7 +300,7 @@ class ReferencePoolCurationService:
                 telemetry.selection_reasons[cand_id] = reason
                 covered_viewpoints[vp] += 1
                 if c.get("cls_vector") is not None:
-                    selected_vectors.append(c["cls_vector"])
+                    selected_vectors.append((cand_id, c["cls_vector"]))
 
         else:
             # Iterative greedy marginal utility selection
@@ -245,7 +315,7 @@ class ReferencePoolCurationService:
                     score, reason = cls._compute_marginal_utility(
                         candidate=c,
                         eval_obj=eval_obj,
-                        selected_vectors=selected_vectors,
+                        selected_vectors=[v for _, v in selected_vectors],
                         covered_viewpoints=covered_viewpoints,
                         seed_vector=seed_vector,
                         target_variant=target_variant
@@ -263,17 +333,27 @@ class ReferencePoolCurationService:
                     covered_viewpoints[vp] += 1
                     telemetry.selection_reasons[chosen_id] = best_reason
                     if chosen_c.get("cls_vector") is not None:
-                        selected_vectors.append(chosen_c["cls_vector"])
+                        selected_vectors.append((chosen_id, chosen_c["cls_vector"]))
                 else:
                     break
 
-            # Any remaining unselected eligible candidates are logged as redundant/deprioritized
+            # Any remaining unselected eligible candidates are logged as redundant or near-duplicate with explicit lineage
             for c, eval_obj in remaining_candidates:
                 cand_id = str(c.get("id") or "")
-                telemetry.redundant_views_suppressed += 1
-                telemetry.suppression_reasons[cand_id] = f"REDUNDANT_VIEW_{eval_obj.verified_viewpoint.value}"
+                dup_hit = _find_near_duplicate(c, eval_obj)
                 c_copy = dict(c)
-                c_copy["suppression_reason"] = f"REDUNDANT_VIEW_{eval_obj.verified_viewpoint.value}"
+                if dup_hit is not None:
+                    canonical_id, dup_sim = dup_hit
+                    telemetry.near_duplicates_suppressed += 1
+                    reason_code = f"NEAR_DUPLICATE_{dup_sim}"
+                    c_copy["duplicate_of"] = canonical_id
+                    c_copy["duplicate_type"] = "near_visual_duplicate"
+                    c_copy["duplicate_similarity"] = dup_sim
+                else:
+                    telemetry.redundant_views_suppressed += 1
+                    reason_code = f"REDUNDANT_VIEW_{eval_obj.verified_viewpoint.value}"
+                telemetry.suppression_reasons[cand_id] = reason_code
+                c_copy["suppression_reason"] = reason_code
                 suppressed_redundant.append(c_copy)
 
         telemetry.selected_candidates_count = len(selected_pairs)
@@ -323,10 +403,28 @@ class ReferencePoolCurationService:
             card["variant_source"] = var_ev.evidence_source.value
             card["variant_evidence"] = var_ev.model_dump()
 
+            # Phase 1 Viewpoint & Validation Contract Fields
+            card["is_product_photo"] = getattr(eval_obj, "is_product_photo", True)
+            card["same_product"] = getattr(eval_obj, "same_product", True)
+            card["product_confidence"] = getattr(eval_obj, "product_confidence", eval_obj.product_match_confidence)
+            card["view"] = getattr(eval_obj, "view", eval_obj.verified_viewpoint.value)
+            card["view_confidence"] = getattr(eval_obj, "view_confidence", eval_obj.viewpoint_confidence)
+            card["visible_surfaces"] = getattr(eval_obj, "visible_surfaces", [])
+            card["ambiguous"] = getattr(eval_obj, "ambiguous", False)
+            if "source_type" not in card:
+                card["source_type"] = c.get("source_type", "IMAGE_SEARCH")
+
             selected_references.append(card)
+
+        selected_views: List[str] = [
+            str(c.get("path") or c.get("local_path") or c.get("url") or "")
+            for c in selected_references
+        ]
+        selected_views = [p for p in selected_views if p]
 
         return CuratedReferencePool(
             selected_references=selected_references,
+            selected_views=selected_views,
             suppressed_duplicates=suppressed_duplicates,
             suppressed_redundant_candidates=suppressed_redundant,
             rejected_semantic_candidates=rejected_semantic,
@@ -361,7 +459,32 @@ class ReferencePoolCurationService:
 
         # 1. Base Identity & Quality Score
         base_score = float(candidate.get("priority", 0.8)) * 0.25
-        base_score += float(eval_obj.product_match_confidence) * 0.35
+        base_score += float(getattr(eval_obj, "product_confidence", eval_obj.product_match_confidence)) * 0.35
+
+        # Source Quality Prioritization (Phase 1 Section 11)
+        src_type = str(candidate.get("source_type", "")).upper()
+        if "MANUFACTURER" in src_type:
+            base_score += 0.15
+            reasons.append("MANUFACTURER_SOURCE")
+        elif "RETAILER" in src_type or "DISTRIBUTOR" in src_type:
+            base_score += 0.10
+            reasons.append("RETAILER_SOURCE")
+        elif "GALLERY" in src_type:
+            base_score += 0.08
+            reasons.append("GALLERY_SOURCE")
+        elif "360" in src_type or "SPIN" in src_type:
+            base_score += 0.06
+            reasons.append("360_SOURCE")
+        elif "CATALOG" in src_type:
+            base_score += 0.04
+            reasons.append("CATALOG_SOURCE")
+
+        # Viewpoint Confidence & Ambiguity (Phase 1 Sections 5, 6, 10)
+        v_conf = float(getattr(eval_obj, "view_confidence", eval_obj.viewpoint_confidence))
+        base_score += 0.15 * v_conf
+        if getattr(eval_obj, "ambiguous", False):
+            base_score -= 0.20
+            reasons.append("AMBIGUOUS_VIEWPOINT")
 
         # 2. Evidence Value Tier
         if ev_val == EvidenceValue.HIGH:
@@ -374,6 +497,8 @@ class ReferencePoolCurationService:
 
         # 3. Viewpoint Need & Orthogonal Diversity Weighting
         current_vp_count = covered_viewpoints.get(vp, 0)
+        if vp in [Viewpoint.BACK, Viewpoint.REAR]:
+            current_vp_count = covered_viewpoints.get(Viewpoint.BACK, 0) + covered_viewpoints.get(Viewpoint.REAR, 0)
 
         if eval_obj.candidate_type == CandidateType.TECHNICAL_DRAWING or vp == Viewpoint.TECHNICAL:
             if current_vp_count == 0:
@@ -383,7 +508,7 @@ class ReferencePoolCurationService:
                 base_score += 0.15
             else:
                 base_score -= 0.20
-        elif vp in [Viewpoint.FRONT, Viewpoint.REAR, Viewpoint.LEFT, Viewpoint.RIGHT, Viewpoint.TOP, Viewpoint.BOTTOM]:
+        elif vp in [Viewpoint.FRONT, Viewpoint.REAR, Viewpoint.BACK, Viewpoint.LEFT, Viewpoint.RIGHT, Viewpoint.TOP, Viewpoint.BOTTOM]:
             if current_vp_count == 0:
                 base_score += 0.40
                 reasons.append(f"FIRST_{vp.value}_VIEW")
@@ -396,12 +521,14 @@ class ReferencePoolCurationService:
             else:
                 base_score -= 0.35
                 reasons.append(f"EXCESS_{vp.value}_VIEW")
-        elif vp == Viewpoint.ISOMETRIC:
-            if current_vp_count == 0:
-                base_score += 0.25
-                reasons.append("FIRST_ISOMETRIC_VIEW")
-            elif current_vp_count < 2:
-                base_score += 0.10
+        elif vp in [Viewpoint.ISOMETRIC, Viewpoint.THREE_QUARTER]:
+            iso_count = covered_viewpoints.get(Viewpoint.ISOMETRIC, 0) + covered_viewpoints.get(Viewpoint.THREE_QUARTER, 0)
+            if iso_count == 0:
+                base_score += 0.30
+                reasons.append("FIRST_THREE_QUARTER_VIEW")
+            elif iso_count < 2:
+                base_score += 0.15
+                reasons.append("ADDITIONAL_THREE_QUARTER_VIEW")
             else:
                 base_score -= 0.20
         elif vp == Viewpoint.DETAIL:
@@ -507,7 +634,7 @@ class ReferencePoolCurationService:
 
             if vp == Viewpoint.FRONT:
                 front_confs.append(conf)
-            elif vp == Viewpoint.REAR:
+            elif vp in [Viewpoint.REAR, Viewpoint.BACK]:
                 rear_confs.append(conf)
             elif vp in [Viewpoint.LEFT, Viewpoint.RIGHT]:
                 side_confs.append(conf)
@@ -515,7 +642,7 @@ class ReferencePoolCurationService:
                 top_confs.append(conf)
             elif vp == Viewpoint.BOTTOM:
                 bottom_confs.append(conf)
-            elif vp == Viewpoint.ISOMETRIC:
+            elif vp in [Viewpoint.ISOMETRIC, Viewpoint.THREE_QUARTER]:
                 iso_confs.append(conf)
             elif vp == Viewpoint.DETAIL:
                 detail_confs.append(conf)

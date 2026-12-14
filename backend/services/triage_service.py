@@ -7,44 +7,47 @@ Priority 1 (Verified Manufacturer Identifier) -> Priority 2 (Product Name + Mode
 """
 
 import os
-import re
-import json
-import base64
+import math
 import logging
-from typing import Optional, List, Dict, Any, Union
-from pydantic import BaseModel, Field
+from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from services.identifier_policy import (
-    is_safe_manufacturer_identifier,
-    extract_verified_manufacturer_identifier,
-    extract_brand_or_manufacturer,
-    sanitize_query_against_internal_leakage,
-    GENERIC_PLACEHOLDERS,
-    ProductIdentity,
-    CanonicalProductIdentity,
-    normalize_product_identity
-)
+try:
+    from services.ai_provider_client import call_vision_providers
+    from services.logging_config import redact_secrets
+except ImportError:
+    from backend.services.ai_provider_client import call_vision_providers
+    from backend.services.logging_config import redact_secrets
+
+from services.identifier_policy import ProductIdentity, CanonicalProductIdentity
 
 logger = logging.getLogger(__name__)
 
 
 class QuadUncertainty(BaseModel):
-    front: float = Field(..., description="Uncertainty for front facing features [0.0 - 1.0]")
-    rear: float = Field(..., description="Uncertainty for rear panel / back plate [0.0 - 1.0]")
-    sides: float = Field(..., description="Uncertainty for left/right orthogonal profiles [0.0 - 1.0]")
-    bottom: float = Field(..., description="Uncertainty for bottom chassis/ports/mounts [0.0 - 1.0]")
+    model_config = ConfigDict(allow_inf_nan=False)
 
+    front: float = Field(..., ge=0.0, le=1.0, description="Uncertainty for front facing features [0.0 - 1.0]")
+    rear: float = Field(..., ge=0.0, le=1.0, description="Uncertainty for rear panel / back plate [0.0 - 1.0]")
+    sides: float = Field(..., ge=0.0, le=1.0, description="Uncertainty for left/right orthogonal profiles [0.0 - 1.0]")
+    bottom: float = Field(..., ge=0.0, le=1.0, description="Uncertainty for bottom chassis/ports/mounts [0.0 - 1.0]")
 
-class PrioritizedQuery(BaseModel):
-    priority: int = Field(..., description="Priority tier (1 to 5)")
-    query: str = Field(..., description="Formatted search query string with quotes/anchors")
-    angle_tag: str = Field(..., description="Target viewpoint: Front Reference, Side Profile, Rear View, Isometric Angle")
-    source_tier: str = Field(..., description="Description of the metadata tier")
+    @field_validator("front", "rear", "sides", "bottom", mode="before")
+    @classmethod
+    def check_finite_quad(cls, v: Any) -> float:
+        if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+            raise ValueError(f"Uncertainty score must be numeric, got {v!r}")
+        fv = float(v)
+        if not math.isfinite(fv) or fv < 0.0 or fv > 1.0:
+            raise ValueError(f"Uncertainty score {fv} must be finite in [0.0, 1.0]")
+        return fv
 
 
 class TriageResult(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     rotational_symmetry: bool = Field(..., description="True if object is radial/cylindrically symmetric")
-    symmetry_confidence: float = Field(..., description="Confidence score in symmetry assessment [0.0 - 1.0]")
+    symmetry_confidence: float = Field(..., ge=0.0, le=1.0, description="Confidence score in symmetry assessment [0.0 - 1.0]")
     quad_uncertainty: QuadUncertainty = Field(..., description="Quadrant-level occlusion and geometry uncertainty")
     skip_deep_scraping: bool = Field(..., description="True if max(rear, sides, bottom) <= 0.15 or high symmetry")
     target_search_queries: List[str] = Field(..., description="Prioritized queries for blindspots and occluded quadrants")
@@ -52,6 +55,30 @@ class TriageResult(BaseModel):
     max_scrape_budget: int = Field(..., description="Scrape budget count (3-5 for fast-track, 15-20 for deep scrape)")
     reasoning: Optional[str] = Field(default="", description="Structural triage rationale")
     source: str = Field(default="heuristic_fallback", description="Engine used (vision_llm or heuristic_fallback)")
+    fallback_used: bool = Field(default=False, description="True if secondary AI provider fulfilled triage after primary failure")
+
+    @field_validator("symmetry_confidence", mode="before")
+    @classmethod
+    def check_sym_conf(cls, v: Any) -> float:
+        if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+            raise ValueError(f"symmetry_confidence must be numeric, got {v!r}")
+        fv = float(v)
+        if not math.isfinite(fv) or fv < 0.0 or fv > 1.0:
+            raise ValueError(f"symmetry_confidence {fv} must be finite in [0.0, 1.0]")
+        return fv
+
+    @field_validator("rotational_symmetry", "skip_deep_scraping", mode="before")
+    @classmethod
+    def check_strict_bool(cls, v: Any) -> bool:
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str):
+            low = v.strip().lower()
+            if low == "true":
+                return True
+            if low == "false":
+                return False
+        raise ValueError(f"Strict boolean expected, got {v!r}")
 
 
 def build_prioritized_search_queries(
@@ -310,115 +337,40 @@ def _call_vision_llm(
     brand: str = ""
 ) -> Optional[TriageResult]:
     """
-    Calls Gemini or OpenAI Vision API if configured via environment variables.
+    Calls Gemini or OpenAI Vision API via shared `ai_provider_client` (isolated providers,
+    header authentication, secret redaction, exact MIME, bounded analysis image, retries).
     """
-    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-    openai_key = os.getenv("OPENAI_API_KEY")
-
-    if not (gemini_key or openai_key):
-        return None
-
     if not image_path or not os.path.exists(image_path):
         return None
 
     try:
-        with open(image_path, "rb") as f:
-            b64_image = base64.b64encode(f.read()).decode("utf-8")
-
         prompt = build_vision_llm_prompt(product_title, model_number or product_sku, category)
+        parsed, diag = call_vision_providers(prompt=prompt, image_input=image_path)
+        if parsed is None:
+            if diag.get("error"):
+                logger.warning(f"[TRIAGE VLM] Providers unavailable, falling back to heuristic: {redact_secrets(diag['error'])}")
+            return None
 
-        # Gemini API call if key present
-        if gemini_key:
-            import requests
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={gemini_key}"
-            payload = {
-                "contents": [{
-                    "parts": [
-                        {"text": prompt},
-                        {
-                            "inline_data": {
-                                "mime_type": "image/jpeg",
-                                "data": b64_image
-                            }
-                        }
-                    ]
-                }],
-                "generationConfig": {
-                    "response_mime_type": "application/json",
-                    "temperature": 0.1
-                }
-            }
-            resp = requests.post(url, json=payload, timeout=20)
-            if resp.status_code == 200:
-                data = resp.json()
-                raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = json.loads(raw_text)
-                parsed["source"] = "vision_llm_gemini"
+        provider = diag.get("provider") or "unknown"
+        parsed["source"] = f"vision_llm_{provider}"
+        parsed["fallback_used"] = bool(diag.get("fallback_used", False))
 
-                # Augment with prioritized search queries enforcing provenance
-                p_queries = build_prioritized_search_queries(
-                    product_id=product_id,
-                    product_name=product_title,
-                    model_number=model_number or product_sku,
-                    part_number=part_number,
-                    sku=product_sku,
-                    brand=brand,
-                    category=category,
-                    raw_queries=parsed.get("target_search_queries")
-                )
-                parsed["prioritized_queries"] = p_queries
-                parsed["target_search_queries"] = [pq["query"] for pq in p_queries]
-                return TriageResult(**parsed)
-
-        # OpenAI API call if key present
-        if openai_key:
-            import requests
-            headers = {
-                "Authorization": f"Bearer {openai_key}",
-                "Content-Type": "application/json"
-            }
-            payload = {
-                "model": "gpt-4o-mini",
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": prompt},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:image/jpeg;base64,{b64_image}"}
-                            }
-                        ]
-                    }
-                ],
-                "temperature": 0.1
-            }
-            resp = requests.post("https://api.openai.com/v1/chat/completions", headers=headers, json=payload, timeout=20)
-            if resp.status_code == 200:
-                data = resp.json()
-                raw_text = data["choices"][0]["message"]["content"]
-                parsed = json.loads(raw_text)
-                parsed["source"] = "vision_llm_openai"
-
-                p_queries = build_prioritized_search_queries(
-                    product_id=product_id,
-                    product_name=product_title,
-                    model_number=model_number or product_sku,
-                    part_number=part_number,
-                    sku=product_sku,
-                    brand=brand,
-                    category=category,
-                    raw_queries=parsed.get("target_search_queries")
-                )
-                parsed["prioritized_queries"] = p_queries
-                parsed["target_search_queries"] = [pq["query"] for pq in p_queries]
-                return TriageResult(**parsed)
-
+        p_queries = build_prioritized_search_queries(
+            product_id=product_id,
+            product_name=product_title,
+            model_number=model_number or product_sku,
+            part_number=part_number,
+            sku=product_sku,
+            brand=brand,
+            category=category,
+            raw_queries=parsed.get("target_search_queries") if isinstance(parsed.get("target_search_queries"), list) else None,
+        )
+        parsed["prioritized_queries"] = p_queries
+        parsed["target_search_queries"] = [pq["query"] for pq in p_queries]
+        return TriageResult(**parsed)
     except Exception as e:
-        logger.warning(f"Vision LLM call failed, falling back to heuristic triage: {e}")
-
-    return None
+        logger.warning(f"Vision LLM call/validation failed, falling back to heuristic triage: {redact_secrets(e)}")
+        return None
 
 
 def evaluate_geometric_uncertainty(

@@ -65,9 +65,35 @@ def build_image_cond_model(config: dict):
     return model
 
 
+def _resolve_local_moge_checkpoint(model_name: str):
+    """Find a locally cached HuggingFace snapshot model.pt for MoGe when refs/main is stale or offline."""
+    if os.path.exists(str(model_name)):
+        return str(model_name)
+    hf_hub_dirs = []
+    if os.environ.get("HF_HUB_CACHE"):
+        hf_hub_dirs.append(os.environ["HF_HUB_CACHE"])
+    if os.environ.get("HF_HOME"):
+        hf_hub_dirs.append(os.path.join(os.environ["HF_HOME"], "hub"))
+    hf_hub_dirs.append(os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "hub"))
+
+    repo_slug = f"models--{str(model_name).replace('/', '--')}"
+    for hub_dir in hf_hub_dirs:
+        snaps_dir = os.path.join(hub_dir, repo_slug, "snapshots")
+        if os.path.isdir(snaps_dir):
+            for snap in sorted(os.listdir(snaps_dir), reverse=True):
+                cand = os.path.join(snaps_dir, snap, "model.pt")
+                if os.path.isfile(cand) and os.path.getsize(cand) > 50 * 1024 * 1024:
+                    return cand
+    return None
+
+
 def load_moge_model(device="cuda", model_name=MOGE_MODEL_NAME):
     from moge.model.v2 import MoGeModel
-    moge_model = MoGeModel.from_pretrained(model_name)
+    local_pt = _resolve_local_moge_checkpoint(model_name)
+    target = local_pt if local_pt else model_name
+    if local_pt:
+        print(f"[MoGe-2] Loading verified local snapshot checkpoint: {local_pt}")
+    moge_model = MoGeModel.from_pretrained(target)
     moge_model = moge_model.to(device)
     moge_model.eval()
     return moge_model
@@ -194,37 +220,54 @@ def run_inference(
     img = Image.open(image_path)
     image_preprocessed = pipeline.preprocess_image(img)
 
-    # Save preprocessed image for MoGe
+    # Save preprocessed image for MoGe with deterministic cleanup (CR2-013)
     tmp_path = os.path.join(os.path.dirname(os.path.abspath(output_path)), f"_tmp_preprocessed_{int(time.time()*1000)}.png")
-    image_preprocessed.save(tmp_path)
+    moge_model = None
+    try:
+        image_preprocessed.save(tmp_path)
 
-    # Camera estimation
-    if manual_fov > 0:
-        # Use manually specified FOV (in radians)
-        camera_angle_x = float(manual_fov)
-        grid_point = torch.tensor([-1.0, 0.0, 0.0])
-        distance = distance_from_fov(
-            camera_angle_x, grid_point,
-            torch.tensor([0 - extend_pixel, image_resolution - 1 + extend_pixel]),
-            mesh_scale, image_resolution
-        )["distance_from_x"]
-        camera_params = {'camera_angle_x': camera_angle_x, 'distance': distance, 'mesh_scale': mesh_scale}
-        print(f"[Inference] Using manual FOV: {math.degrees(manual_fov):.2f}° ({manual_fov:.4f} rad), distance={distance:.4f}")
-    else:
-        print("[MoGe-2] Loading model for camera estimation...")
-        moge_model = load_moge_model(device="cuda")
-        print("[Inference] Estimating camera parameters...")
-        camera_params = get_camera_params_wild_moge(
-            tmp_path, moge_model, device="cuda",
-            mesh_scale=mesh_scale, extend_pixel=extend_pixel,
-            image_resolution=image_resolution,
-        )
-        print(f"  camera_angle_x={camera_params['camera_angle_x']:.4f}, distance={camera_params['distance']:.4f}")
-        # MoGe is only needed for camera estimation; free its VRAM for inference.
-        moge_model.cpu()
-        del moge_model
-        torch.cuda.empty_cache()
-    os.remove(tmp_path)
+        # Camera estimation
+        if manual_fov > 0:
+            # Use manually specified FOV (in radians)
+            camera_angle_x = float(manual_fov)
+            grid_point = torch.tensor([-1.0, 0.0, 0.0])
+            distance = distance_from_fov(
+                camera_angle_x, grid_point,
+                torch.tensor([0 - extend_pixel, image_resolution - 1 + extend_pixel]),
+                mesh_scale, image_resolution
+            )["distance_from_x"]
+            camera_params = {'camera_angle_x': camera_angle_x, 'distance': distance, 'mesh_scale': mesh_scale}
+            print(f"[Inference] Using manual FOV: {math.degrees(manual_fov):.2f}° ({manual_fov:.4f} rad), distance={distance:.4f}")
+        else:
+            print("[MoGe-2] Loading model for camera estimation...")
+            moge_model = load_moge_model(device="cuda")
+            print("[Inference] Estimating camera parameters...")
+            camera_params = get_camera_params_wild_moge(
+                tmp_path, moge_model, device="cuda",
+                mesh_scale=mesh_scale, extend_pixel=extend_pixel,
+                image_resolution=image_resolution,
+            )
+            if (
+                not math.isfinite(float(camera_params.get('camera_angle_x', float('nan'))))
+                or not math.isfinite(float(camera_params.get('distance', float('nan'))))
+                or float(camera_params.get('distance', 0.0)) <= 0.0
+            ):
+                raise ValueError(f"Invalid MoGe-2 camera estimate: {camera_params}")
+            print(f"  camera_angle_x={camera_params['camera_angle_x']:.4f}, distance={camera_params['distance']:.4f}")
+    finally:
+        if moge_model is not None:
+            try:
+                moge_model.cpu()
+            except Exception:
+                pass
+            moge_model = None
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
     # Run pipeline
     print("[Inference] Running 3D generation pipeline...")

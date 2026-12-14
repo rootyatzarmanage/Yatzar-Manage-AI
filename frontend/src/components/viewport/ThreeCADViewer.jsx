@@ -1,16 +1,17 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Box, RotateCw, Eye, Sparkles, Flashlight, Sun, Moon } from 'lucide-react';
+import { RotateCw, Flashlight, Sun, Moon, Maximize2, Minimize2, Pause, Play } from 'lucide-react';
+import { resolveAssetUrl } from '../../utils/urlUtils';
+import { disposeObject3DTree } from '../../utils/threeDispose';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:5000';
-
-export default function ThreeCADViewer({ 
+export default function ThreeCADViewer({
   modelUrl = null,
   productName = '3D Product Model',
   meshStats = null,
-  onLoaded = null
+  onLoaded = null,
+  className = '',
 }) {
   const mountRef = useRef(null);
   const rendererRef = useRef(null);
@@ -21,6 +22,16 @@ export default function ThreeCADViewer({
   const throwLightRef = useRef(null);
   const throwFillRef = useRef(null);
   const gridHelperRef = useRef(null);
+  const cameraDistanceRef = useRef(3.2);
+  const targetCenterYRef = useRef(0.8);
+  const loadSeqRef = useRef(0);
+  const onLoadedRef = useRef(onLoaded);
+  const autoRotateRef = useRef(true);
+  const wireframeRef = useRef(false);
+  const needsRenderRef = useRef(true);
+  const isVisibleRef = useRef(true);
+  const isSuspendedRef = useRef(false);
+  const scheduleFrameRef = useRef(null);
 
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(null);
@@ -28,27 +39,56 @@ export default function ThreeCADViewer({
   const [wireframe, setWireframe] = useState(false);
   const [whiteBg, setWhiteBg] = useState(false);
   const [throwLight, setThrowLight] = useState(false);
-  const [throwIntensity, setThrowIntensity] = useState(1.8);
+  const [throwIntensity] = useState(1.8);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [renderingPaused, setRenderingPaused] = useState(false);
 
-  // Initialize Scene & Renderer
+  useEffect(() => {
+    onLoadedRef.current = onLoaded;
+  }, [onLoaded]);
+
+  useEffect(() => {
+    wireframeRef.current = wireframe;
+  }, [wireframe]);
+
+  const requestRender = useCallback(() => {
+    needsRenderRef.current = true;
+    if (typeof scheduleFrameRef.current === 'function') {
+      scheduleFrameRef.current();
+    }
+  }, []);
+
+  // Initialize Scene, Renderer, Observers, and Demand-Driven Render Loop
   useEffect(() => {
     const currentMount = mountRef.current;
-    if (!currentMount) return;
+    if (!currentMount) return undefined;
 
-    const width = currentMount.clientWidth;
-    const height = currentMount.clientHeight || 450;
+    const width = Math.max(currentMount.clientWidth || 400, 1);
+    const height = Math.max(currentMount.clientHeight || 450, 1);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0B1120');
+    scene.background = new THREE.Color('#080B11');
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.01, 1000);
     camera.position.set(2.5, 1.8, 2.5);
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' });
+    } catch {
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+      } catch (fatalErr) {
+        console.error('ThreeCADViewer: Fatal WebGL context creation error:', fatalErr);
+        setLoadError('WebGL context creation failed. Browser GPU contexts may be exhausted.');
+        return undefined;
+      }
+    }
+
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -59,7 +99,7 @@ export default function ThreeCADViewer({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.05;
-    controls.autoRotate = autoRotate;
+    controls.autoRotate = autoRotateRef.current;
     controls.autoRotateSpeed = 1.5;
     controlsRef.current = controls;
 
@@ -80,8 +120,6 @@ export default function ThreeCADViewer({
     rimLight.position.set(0, -5, 3);
     scene.add(rimLight);
 
-    // Dedicated Throw Light Inspection Rig (Camera-mounted neutral key + ambient fill)
-    // Specially tuned for inspecting dark/black products against dark viewport backgrounds
     const throwKey = new THREE.DirectionalLight(0xffffff, 0);
     throwKey.position.set(1.2, 1.8, 1.8);
     throwKey.visible = false;
@@ -94,75 +132,208 @@ export default function ThreeCADViewer({
     scene.add(throwFill);
     throwFillRef.current = throwFill;
 
-    // High-tech Engineering Grid Floor
     const gridHelper = new THREE.GridHelper(8, 16, 0x3b82f6, 0x1e293b);
-    gridHelper.position.y = -0.01;
+    gridHelper.position.y = -0.002;
     scene.add(gridHelper);
     gridHelperRef.current = gridHelper;
 
-    // Animation loop
-    let animationId;
-    const animate = () => {
-      animationId = requestAnimationFrame(animate);
-      if (controlsRef.current) {
-        controlsRef.current.autoRotate = autoRotate;
-        controlsRef.current.update();
+    let animationId = null;
+    let isDisposed = false;
+    let dampingFramesLeft = 0;
+
+    const tick = () => {
+      animationId = null;
+      if (isDisposed || document.hidden || !isVisibleRef.current || isSuspendedRef.current) {
+        return;
       }
-      renderer.render(scene, camera);
+
+      const activeControls = controlsRef.current;
+      let shouldContinue = false;
+
+      if (activeControls) {
+        activeControls.autoRotate = autoRotateRef.current;
+        const moved = activeControls.update();
+        if (autoRotateRef.current) {
+          shouldContinue = true;
+        } else if (moved) {
+          dampingFramesLeft = Math.max(dampingFramesLeft, 12);
+          shouldContinue = true;
+        } else if (dampingFramesLeft > 0) {
+          dampingFramesLeft -= 1;
+          shouldContinue = true;
+        }
+      }
+
+      if (needsRenderRef.current || shouldContinue) {
+        needsRenderRef.current = false;
+        renderer.render(scene, camera);
+      }
+
+      if (shouldContinue && !isDisposed) {
+        animationId = requestAnimationFrame(tick);
+      }
     };
-    animate();
+
+    const scheduleFrame = () => {
+      if (isDisposed || document.hidden || !isVisibleRef.current || isSuspendedRef.current) return;
+      if (animationId === null) {
+        animationId = requestAnimationFrame(tick);
+      }
+    };
+    scheduleFrameRef.current = scheduleFrame;
+
+    const handleControlsChange = () => {
+      dampingFramesLeft = 18;
+      needsRenderRef.current = true;
+      scheduleFrame();
+    };
+    controls.addEventListener('change', handleControlsChange);
+    scheduleFrame();
 
     const handleResize = () => {
       if (!currentMount || !rendererRef.current || !cameraRef.current) return;
-      const w = currentMount.clientWidth;
-      const h = currentMount.clientHeight || 450;
+      const w = Math.max(currentMount.clientWidth || 400, 1);
+      const h = Math.max(currentMount.clientHeight || 450, 1);
       cameraRef.current.aspect = w / h;
       cameraRef.current.updateProjectionMatrix();
       rendererRef.current.setSize(w, h);
+      needsRenderRef.current = true;
+      scheduleFrame();
     };
     window.addEventListener('resize', handleResize);
 
-    return () => {
-      cancelAnimationFrame(animationId);
-      window.removeEventListener('resize', handleResize);
-      if (renderer.domElement.parentNode) {
-        renderer.domElement.parentNode.removeChild(renderer.domElement);
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(handleResize);
+      resizeObserver.observe(currentMount);
+    }
+
+    let intersectionObserver = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          isVisibleRef.current = entry ? entry.isIntersecting : true;
+          if (isVisibleRef.current) {
+            needsRenderRef.current = true;
+            scheduleFrame();
+          } else if (animationId !== null) {
+            cancelAnimationFrame(animationId);
+            animationId = null;
+          }
+        },
+        { threshold: 0.05 }
+      );
+      intersectionObserver.observe(currentMount);
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (animationId !== null) {
+          cancelAnimationFrame(animationId);
+          animationId = null;
+        }
+      } else {
+        needsRenderRef.current = true;
+        scheduleFrame();
       }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      isDisposed = true;
+      scheduleFrameRef.current = null;
+      if (animationId !== null) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+      }
+      window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (resizeObserver) resizeObserver.disconnect();
+      if (intersectionObserver) intersectionObserver.disconnect();
+
+      if (controlsRef.current) {
+        try {
+          controlsRef.current.removeEventListener('change', handleControlsChange);
+          controlsRef.current.dispose();
+        } catch { /* ignore */ }
+        controlsRef.current = null;
+      }
+
+      if (sceneRef.current) {
+        disposeObject3DTree(sceneRef.current);
+        sceneRef.current.clear();
+      }
+
+      if (renderer) {
+        try {
+          renderer.renderLists?.dispose?.();
+          renderer.dispose();
+          if (typeof renderer.forceContextLoss === 'function') {
+            renderer.forceContextLoss();
+          }
+          const gl = renderer.getContext ? renderer.getContext() : null;
+          if (gl && typeof gl.getExtension === 'function') {
+            const loseExt = gl.getExtension('WEBGL_lose_context');
+            if (loseExt) loseExt.loseContext();
+          }
+        } catch (e) {
+          console.warn('ThreeCADViewer: Error during renderer context loss:', e);
+        }
+        if (renderer.domElement && renderer.domElement.parentNode) {
+          renderer.domElement.parentNode.removeChild(renderer.domElement);
+        }
+      }
+
+      currentModelRef.current = null;
+      throwLightRef.current = null;
+      throwFillRef.current = null;
+      gridHelperRef.current = null;
+      rendererRef.current = null;
+      sceneRef.current = null;
+      cameraRef.current = null;
     };
   }, []);
 
-  // Update autoRotate when state changes
   useEffect(() => {
+    autoRotateRef.current = autoRotate;
     if (controlsRef.current) {
       controlsRef.current.autoRotate = autoRotate;
     }
-  }, [autoRotate]);
+    requestRender();
+  }, [autoRotate, requestRender]);
 
-  // Update White / Dark Studio Viewport Canvas
+  useEffect(() => {
+    isSuspendedRef.current = renderingPaused;
+    if (!renderingPaused) {
+      requestRender();
+    }
+  }, [renderingPaused, requestRender]);
+
+  // White / Dark Studio Viewport Canvas
   useEffect(() => {
     if (!sceneRef.current) return;
+    if (gridHelperRef.current) {
+      sceneRef.current.remove(gridHelperRef.current);
+      disposeObject3DTree(gridHelperRef.current);
+    }
     if (whiteBg) {
       sceneRef.current.background = new THREE.Color('#FFFFFF');
-      if (gridHelperRef.current) {
-        sceneRef.current.remove(gridHelperRef.current);
-        const lightGrid = new THREE.GridHelper(8, 16, 0x94a3b8, 0xe2e8f0);
-        lightGrid.position.y = -0.01;
-        sceneRef.current.add(lightGrid);
-        gridHelperRef.current = lightGrid;
-      }
+      const lightGrid = new THREE.GridHelper(8, 16, 0x94a3b8, 0xe2e8f0);
+      lightGrid.position.y = -0.002;
+      sceneRef.current.add(lightGrid);
+      gridHelperRef.current = lightGrid;
     } else {
-      sceneRef.current.background = new THREE.Color('#0B1120');
-      if (gridHelperRef.current) {
-        sceneRef.current.remove(gridHelperRef.current);
-        const darkGrid = new THREE.GridHelper(8, 16, 0x3b82f6, 0x1e293b);
-        darkGrid.position.y = -0.01;
-        sceneRef.current.add(darkGrid);
-        gridHelperRef.current = darkGrid;
-      }
+      sceneRef.current.background = new THREE.Color('#080B11');
+      const darkGrid = new THREE.GridHelper(8, 16, 0x3b82f6, 0x1e293b);
+      darkGrid.position.y = -0.002;
+      sceneRef.current.add(darkGrid);
+      gridHelperRef.current = darkGrid;
     }
-  }, [whiteBg]);
+    requestRender();
+  }, [whiteBg, requestRender]);
 
-  // Update Throw Light visibility and intensity dynamically
+  // Throw Light Inspection Rig
   useEffect(() => {
     if (throwLightRef.current) {
       throwLightRef.current.visible = throwLight;
@@ -172,33 +343,35 @@ export default function ThreeCADViewer({
       throwFillRef.current.visible = throwLight;
       throwFillRef.current.intensity = throwLight ? throwIntensity * 0.7 : 0;
     }
-  }, [throwLight, throwIntensity]);
+    requestRender();
+  }, [throwLight, throwIntensity, requestRender]);
 
-  // Load real GLB model
+  // Load real GLB model with stale-response cancellation & texture cleanup
   useEffect(() => {
-    if (!sceneRef.current) return;
+    if (!sceneRef.current) return undefined;
 
-    // Clear previous loaded model
+    const myLoadSeq = ++loadSeqRef.current;
+
     if (currentModelRef.current) {
       sceneRef.current.remove(currentModelRef.current);
+      disposeObject3DTree(currentModelRef.current);
       currentModelRef.current = null;
+      requestRender();
     }
 
     if (!modelUrl) {
-      return;
+      return undefined;
     }
 
     setLoading(true);
     setLoadError(null);
 
-    let cleanUrl = modelUrl;
-    if (typeof cleanUrl === 'string' && (cleanUrl.includes('\\') || cleanUrl.includes('models/'))) {
-      const filename = cleanUrl.split(/[\\/]/).pop();
-      cleanUrl = `/cache/models/${filename}`;
+    const fullUrl = resolveAssetUrl(modelUrl);
+    if (!fullUrl) {
+      setLoading(false);
+      setLoadError('Invalid 3D model URL.');
+      return undefined;
     }
-    const fullUrl = cleanUrl.startsWith('http') 
-      ? cleanUrl 
-      : `${API_BASE}${cleanUrl.startsWith('/') ? '' : '/'}${cleanUrl}`;
 
     const loader = new GLTFLoader();
 
@@ -206,220 +379,273 @@ export default function ThreeCADViewer({
       fullUrl,
       (gltf) => {
         const model = gltf.scene;
+        // Guard against stale async completion after unmount or model switch
+        if (loadSeqRef.current !== myLoadSeq || !sceneRef.current) {
+          disposeObject3DTree(model);
+          return;
+        }
 
-        // Apply materials / wireframe if needed
         model.traverse((child) => {
           if (child.isMesh) {
             child.castShadow = true;
             child.receiveShadow = true;
             if (child.material) {
-              child.material.wireframe = wireframe;
+              const mats = Array.isArray(child.material) ? child.material : [child.material];
+              for (const m of mats) {
+                if (m) m.wireframe = wireframeRef.current;
+              }
             }
           }
         });
 
-        // Compute bounding box and center model
         const box = new THREE.Box3().setFromObject(model);
-        const center = box.getCenter(new THREE.Vector3());
         const size = box.getSize(new THREE.Vector3());
-
         const maxDim = Math.max(size.x, size.y, size.z) || 1.0;
-        const scale = 1.6 / maxDim;
-        model.scale.set(scale, scale, scale);
+        const targetScale = 1.55 / maxDim;
+        model.scale.set(targetScale, targetScale, targetScale);
 
-        // Center on grid
-        model.position.x = -center.x * scale;
-        model.position.y = -box.min.y * scale; // Sit on floor
-        model.position.z = -center.z * scale;
+        box.setFromObject(model);
+        const scaledSize = box.getSize(new THREE.Vector3());
+        const scaledCenter = box.getCenter(new THREE.Vector3());
+
+        model.position.x = -scaledCenter.x;
+        model.position.z = -scaledCenter.z;
+        model.position.y = -box.min.y;
+
+        const targetY = scaledSize.y * 0.5;
+        targetCenterYRef.current = targetY;
+
+        if (gridHelperRef.current) {
+          gridHelperRef.current.position.y = -0.002;
+        }
 
         sceneRef.current.add(model);
         currentModelRef.current = model;
 
+        const currentMount = mountRef.current;
+        const w = Math.max(currentMount?.clientWidth || 400, 1);
+        const h = Math.max(currentMount?.clientHeight || 350, 1);
+        const radius = Math.sqrt(scaledSize.x * scaledSize.x + scaledSize.y * scaledSize.y + scaledSize.z * scaledSize.z) * 0.5;
+        const fovRad = ((cameraRef.current?.fov || 45) * Math.PI) / 180;
+        const aspect = w / h;
+        let dist = radius / Math.sin(fovRad / 2);
+        if (aspect < 1.0) {
+          dist = dist / aspect;
+        }
+        dist *= 1.35;
+        cameraDistanceRef.current = dist;
+
         if (controlsRef.current && cameraRef.current) {
-          cameraRef.current.position.set(2.2, 1.4, 2.2);
-          controlsRef.current.target.set(0, 0.8, 0);
+          cameraRef.current.position.set(dist * 0.65, targetY + dist * 0.35, dist * 0.65);
+          cameraRef.current.near = 0.05;
+          cameraRef.current.far = 1000;
+          cameraRef.current.updateProjectionMatrix();
+
+          controlsRef.current.target.set(0, targetY, 0);
           controlsRef.current.update();
         }
 
         setLoading(false);
-        if (onLoaded) {
-          onLoaded({ success: true, url: fullUrl });
+        requestRender();
+        if (onLoadedRef.current) {
+          onLoadedRef.current({ success: true, url: fullUrl });
         }
       },
-      (progress) => {
-        // Loading progress
-      },
+      undefined,
       (err) => {
+        if (loadSeqRef.current !== myLoadSeq) return;
         console.error('Error loading 3D GLB model:', err);
         setLoading(false);
         setLoadError('Failed to load generated 3D asset (.glb).');
-        if (onLoaded) {
-          onLoaded({ success: false, error: err.message });
+        if (onLoadedRef.current) {
+          onLoadedRef.current({ success: false, error: err?.message || 'GLB load failure' });
         }
       }
     );
-  }, [modelUrl]);
+
+    return () => {
+      loadSeqRef.current += 1;
+    };
+  }, [modelUrl, requestRender]);
 
   // Toggle wireframe on active model
   useEffect(() => {
     if (currentModelRef.current) {
       currentModelRef.current.traverse((child) => {
         if (child.isMesh && child.material) {
-          child.material.wireframe = wireframe;
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of mats) {
+            if (m) m.wireframe = wireframe;
+          }
         }
       });
+      requestRender();
     }
-  }, [wireframe]);
+  }, [wireframe, requestRender]);
 
   const setViewAngle = (angle) => {
     if (!controlsRef.current || !cameraRef.current) return;
+    const dist = cameraDistanceRef.current || 3.0;
+    const targetY = targetCenterYRef.current || 0.8;
     if (angle === 'front') {
-      cameraRef.current.position.set(0, 0.8, 3.0);
+      cameraRef.current.position.set(0, targetY, dist);
     } else if (angle === 'profile') {
-      cameraRef.current.position.set(3.0, 0.8, 0);
+      cameraRef.current.position.set(dist, targetY, 0);
     } else if (angle === 'rear') {
-      cameraRef.current.position.set(0, 0.8, -3.0);
+      cameraRef.current.position.set(0, targetY, -dist);
     } else if (angle === 'iso') {
-      cameraRef.current.position.set(2.2, 1.5, 2.2);
+      cameraRef.current.position.set(dist * 0.65, targetY + dist * 0.35, dist * 0.65);
     } else if (angle === 'top') {
-      cameraRef.current.position.set(0, 3.2, 0.01);
+      cameraRef.current.position.set(0, targetY + dist * 1.15, 0.001);
     }
-    controlsRef.current.target.set(0, 0.8, 0);
+    controlsRef.current.target.set(0, targetY, 0);
     controlsRef.current.update();
+    requestRender();
   };
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (mountRef.current && rendererRef.current && cameraRef.current) {
+        const w = Math.max(mountRef.current.clientWidth || 400, 1);
+        const h = Math.max(mountRef.current.clientHeight || 450, 1);
+        cameraRef.current.aspect = w / h;
+        cameraRef.current.updateProjectionMatrix();
+        rendererRef.current.setSize(w, h);
+        requestRender();
+      }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [isFullscreen, requestRender]);
+
   return (
-    <div className="relative w-full h-[480px] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-2xl">
-      {/* 3D WebGL Canvas */}
+    <div className={`relative w-full rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-xl transition-all ${
+      isFullscreen
+        ? 'fixed inset-0 z-50 h-screen w-screen rounded-none p-2 md:p-4 bg-black/95'
+        : className || 'h-full min-h-[360px]'
+    }`}>
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
-      {/* Loading Overlay */}
       {loading && (
-        <div className="absolute inset-0 bg-slate-950/70 backdrop-blur-xs flex flex-col items-center justify-center text-white z-10">
-          <div className="w-8 h-8 border-2 border-brand-500 border-t-transparent rounded-full animate-spin mb-3"></div>
-          <span className="text-xs font-semibold tracking-wide">Loading Real 3D Asset (.glb)...</span>
+        <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-xs flex flex-col items-center justify-center text-white z-20">
+          <div className="w-9 h-9 border-2 border-brand-500 border-t-transparent rounded-full animate-spin mb-3"></div>
+          <span className="text-xs font-semibold tracking-wide">Loading 3D CAD Asset (.glb)...</span>
         </div>
       )}
 
-      {/* Error Overlay */}
       {loadError && (
-        <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-xs flex flex-col items-center justify-center text-rose-400 z-10 p-6 text-center">
+        <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-xs flex flex-col items-center justify-center text-rose-400 z-20 p-6 text-center">
           <span className="text-xs font-bold mb-1">Asset Load Error</span>
           <span className="text-[11px] text-slate-300">{loadError}</span>
         </div>
       )}
 
       {/* Camera View Angle Presets */}
-      <div className="absolute top-3 left-3 flex items-center gap-1.5 bg-slate-900/85 backdrop-blur-md px-2.5 py-1.5 rounded-xl border border-slate-700/60 text-xs text-slate-300">
-        <span className="font-semibold text-slate-400">View:</span>
-        <button onClick={() => setViewAngle('front')} className="hover:text-white px-2 py-0.5 rounded bg-slate-800/80">Front</button>
-        <button onClick={() => setViewAngle('profile')} className="hover:text-white px-2 py-0.5 rounded bg-slate-800/80">Side</button>
-        <button onClick={() => setViewAngle('rear')} className="hover:text-white px-2 py-0.5 rounded bg-slate-800/80">Rear</button>
-        <button onClick={() => setViewAngle('iso')} className="hover:text-white px-2 py-0.5 rounded bg-brand-600 text-white font-semibold">Iso</button>
-        <button onClick={() => setViewAngle('top')} className="hover:text-white px-2 py-0.5 rounded bg-slate-800/80">Top</button>
+      <div className="absolute top-2.5 left-2.5 z-10 flex items-center gap-1 bg-slate-900/90 backdrop-blur-md px-2 py-1 rounded-xl border border-white/10 text-xs text-slate-300 shadow-md">
+        <span className="font-semibold text-slate-400 text-[10px] uppercase tracking-wider mr-1">View:</span>
+        <button type="button" onClick={() => setViewAngle('front')} className="hover:text-white px-1.5 py-0.5 rounded text-[11px] bg-slate-800/80 hover:bg-slate-700 transition-colors cursor-pointer">Front</button>
+        <button type="button" onClick={() => setViewAngle('profile')} className="hover:text-white px-1.5 py-0.5 rounded text-[11px] bg-slate-800/80 hover:bg-slate-700 transition-colors cursor-pointer">Side</button>
+        <button type="button" onClick={() => setViewAngle('rear')} className="hover:text-white px-1.5 py-0.5 rounded text-[11px] bg-slate-800/80 hover:bg-slate-700 transition-colors cursor-pointer">Rear</button>
+        <button type="button" onClick={() => setViewAngle('iso')} className="hover:text-white px-1.5 py-0.5 rounded text-[11px] bg-brand-600 text-white font-semibold shadow-xs cursor-pointer">Iso</button>
+        <button type="button" onClick={() => setViewAngle('top')} className="hover:text-white px-1.5 py-0.5 rounded text-[11px] bg-slate-800/80 hover:bg-slate-700 transition-colors cursor-pointer">Top</button>
       </div>
 
-      {/* Interactive Controls Overlay (Top Right) */}
-      <div className="absolute top-3 right-3 flex items-center gap-2">
-        {/* White / Dark Canvas Switch */}
+      {/* Interactive Controls Overlay */}
+      <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
         <button
+          type="button"
+          onClick={() => setRenderingPaused(!renderingPaused)}
+          className={`p-1.5 rounded-xl text-xs font-semibold border backdrop-blur-md shadow-md cursor-pointer transition-colors ${
+            renderingPaused
+              ? 'bg-amber-500/25 text-amber-300 border-amber-500/50'
+              : 'bg-slate-900/90 text-slate-300 border-white/10 hover:text-white hover:bg-slate-800'
+          }`}
+          aria-label={renderingPaused ? 'Resume viewport rendering' : 'Pause viewport rendering to save GPU'}
+          title={renderingPaused ? 'Resume WebGL Rendering' : 'Pause WebGL Render Loop (GPU Saver)'}
+        >
+          {renderingPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setWhiteBg(!whiteBg)}
-          className={`px-2.5 py-1 rounded-xl text-xs font-semibold border backdrop-blur-md transition-all flex items-center gap-1.5 cursor-pointer ${
+          className={`p-1.5 rounded-xl text-xs font-semibold border backdrop-blur-md shadow-md cursor-pointer transition-colors ${
             whiteBg
               ? 'bg-white text-slate-900 border-slate-300 shadow-sm ring-1 ring-slate-300'
-              : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:text-white'
+              : 'bg-slate-900/90 text-slate-300 border-white/10 hover:text-white hover:bg-slate-800'
           }`}
-          title={whiteBg ? "Switch to Dark Studio Canvas" : "Switch to White Studio Canvas for high-contrast inspection"}
+          aria-label={whiteBg ? 'Switch to Dark Studio Canvas' : 'Switch to White Studio Canvas'}
+          title={whiteBg ? 'Switch to Dark Studio Canvas' : 'Switch to White Studio Canvas'}
         >
-          {whiteBg ? (
-            <>
-              <Moon className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Dark Canvas</span>
-            </>
-          ) : (
-            <>
-              <Sun className="w-3.5 h-3.5 text-amber-400" />
-              <span>White Canvas</span>
-            </>
-          )}
+          {whiteBg ? <Moon className="w-3.5 h-3.5 text-indigo-600" /> : <Sun className="w-3.5 h-3.5 text-amber-400" />}
         </button>
 
-        {/* Throw Light Inspection Rig */}
         <button
+          type="button"
           onClick={() => setThrowLight(!throwLight)}
-          className={`px-2.5 py-1 rounded-xl text-xs font-semibold border backdrop-blur-md transition-all flex items-center gap-1.5 cursor-pointer ${
+          className={`p-1.5 rounded-xl text-xs font-semibold border backdrop-blur-md shadow-md cursor-pointer transition-colors ${
             throwLight
               ? 'bg-amber-500/25 text-amber-300 border-amber-500/50 shadow-sm'
-              : 'bg-slate-900/80 text-slate-300 border-slate-700/60'
+              : 'bg-slate-900/90 text-slate-300 border-white/10 hover:text-white hover:bg-slate-800'
           }`}
-          title="Toggle Inspection Throw Light for dark/matte products"
+          aria-label={throwLight ? 'Turn Studio Lighting Off' : 'Turn Studio Spotlight On'}
+          title={throwLight ? 'Turn Lighting Off' : 'Turn Studio Inspection Spotlight On'}
         >
           <Flashlight className={`w-3.5 h-3.5 ${throwLight ? 'text-amber-400 fill-amber-400/30' : ''}`} />
-          <span>Throw Light {throwLight ? 'ON' : 'OFF'}</span>
         </button>
 
-        {throwLight && (
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold border border-amber-500/40 bg-slate-900/90 text-amber-300 backdrop-blur-md shadow-xs">
-            <span className="text-[10px] text-amber-400/80 uppercase tracking-wider font-mono">Intensity</span>
-            <input
-              type="range"
-              min="0.5"
-              max="3.5"
-              step="0.1"
-              value={throwIntensity}
-              onChange={(e) => setThrowIntensity(parseFloat(e.target.value))}
-              className="w-16 h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-amber-400"
-              title={`Throw Light Intensity: ${throwIntensity.toFixed(1)}x`}
-            />
-            <span className="text-[10px] font-mono text-amber-300 min-w-[28px] text-right">
-              {throwIntensity.toFixed(1)}x
-            </span>
-          </div>
-        )}
-
         <button
+          type="button"
           onClick={() => setAutoRotate(!autoRotate)}
-          className={`px-2.5 py-1 rounded-xl text-xs font-semibold border backdrop-blur-md transition-all flex items-center gap-1.5 ${
+          className={`p-1.5 rounded-xl text-xs font-semibold border backdrop-blur-md shadow-md cursor-pointer transition-colors ${
             autoRotate
-              ? 'bg-brand-500/20 text-brand-300 border-brand-500/40'
-              : 'bg-slate-900/80 text-slate-300 border-slate-700/60'
+              ? 'bg-brand-500/25 text-brand-300 border-brand-500/40'
+              : 'bg-slate-900/90 text-slate-300 border-white/10 hover:text-white hover:bg-slate-800'
           }`}
+          aria-label={autoRotate ? 'Pause Auto-Rotation' : 'Start Auto-Rotation'}
+          title={autoRotate ? 'Pause Auto-Rotation' : 'Start Auto-Rotation'}
         >
-          <RotateCw className={`w-3 h-3 ${autoRotate ? 'animate-spin' : ''}`} />
-          <span>{autoRotate ? 'Auto-Rotate ON' : 'Auto-Rotate OFF'}</span>
+          <RotateCw className={`w-3.5 h-3.5 ${autoRotate && !renderingPaused ? 'animate-spin' : ''}`} />
         </button>
 
         <button
+          type="button"
           onClick={() => setWireframe(!wireframe)}
-          className={`px-2.5 py-1 rounded-xl text-xs font-semibold border backdrop-blur-md transition-all ${
+          className={`px-2 py-1 rounded-xl text-[11px] font-semibold border backdrop-blur-md shadow-md cursor-pointer transition-colors ${
             wireframe
               ? 'bg-brand-500 text-white border-brand-500'
-              : 'bg-slate-900/80 text-slate-300 border-slate-700/60'
+              : 'bg-slate-900/90 text-slate-300 border-white/10 hover:text-white hover:bg-slate-800'
           }`}
+          title="Toggle CAD Wireframe Mesh"
         >
           Wireframe
         </button>
+
+        <button
+          type="button"
+          onClick={() => setIsFullscreen(!isFullscreen)}
+          className="p-1.5 rounded-xl text-xs font-semibold border border-white/10 bg-slate-900/90 text-slate-300 hover:text-white hover:bg-slate-800 backdrop-blur-md shadow-md cursor-pointer transition-colors"
+          aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+          title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen CAD Viewport'}
+        >
+          {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-amber-400" /> : <Maximize2 className="w-3.5 h-3.5" />}
+        </button>
       </div>
 
-      {/* Model Status Tag (Bottom-Left) */}
-      <div className="absolute bottom-3 left-3 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700 text-xs font-semibold text-slate-200 backdrop-blur-md">
-        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-        <span>{productName}</span>
-        {modelUrl && (
-          <span className="text-[10px] text-emerald-400 font-mono">
-            • Real Binary GLB
-          </span>
-        )}
+      {/* Model Status Tag */}
+      <div className="absolute bottom-2.5 left-2.5 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900/90 border border-white/10 text-[11px] font-semibold text-slate-200 backdrop-blur-md shadow-md max-w-[55%] truncate">
+        <span className={`w-2 h-2 rounded-full flex-shrink-0 ${renderingPaused ? 'bg-amber-400' : 'bg-emerald-500 animate-pulse'}`}></span>
+        <span className="truncate">{renderingPaused ? `${productName} (Paused)` : productName}</span>
       </div>
 
-      {/* Real Mesh Specs (Bottom-Right) */}
-      <div className="absolute bottom-3 right-3 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700 text-[11px] text-slate-300 font-mono backdrop-blur-md">
+      {/* Mesh Specs */}
+      <div className="absolute bottom-2.5 right-2.5 z-10 px-2.5 py-1 rounded-xl bg-slate-900/90 border border-white/10 text-[10px] text-slate-300 font-mono backdrop-blur-md shadow-md">
         {meshStats ? (
           <span>
-            {meshStats.vertexCount?.toLocaleString()} Verts • {meshStats.faceCount?.toLocaleString()} Faces • {meshStats.watertight ? 'Watertight' : 'Non-watertight'}
+            {(meshStats.vertex_count || meshStats.vertexCount || meshStats.vertices)?.toLocaleString() || '—'} Verts •{' '}
+            {(meshStats.face_count || meshStats.faceCount || meshStats.faces || meshStats.triangles)?.toLocaleString() || '—'} Faces
           </span>
         ) : (
-          <span>Three.js GLTF Engine</span>
+          <span>Three.js CAD Engine</span>
         )}
       </div>
     </div>

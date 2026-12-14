@@ -1,5 +1,6 @@
 import React from 'react';
-import { ProductProvider, useProducts } from './context/ProductContext';
+import { ProductProvider } from './context/ProductContext';
+import { useProducts } from './context/productContextCore';
 import Header from './components/layout/Header';
 import Sidebar from './components/layout/Sidebar';
 import StageStepper from './components/layout/StageStepper';
@@ -9,6 +10,58 @@ import ImageApprovalStage from './components/stages/ImageApprovalStage';
 import Generate3DStage from './components/stages/Generate3DStage';
 import Approval3DStage from './components/stages/Approval3DStage';
 import ReferenceSheetStage from './components/stages/ReferenceSheetStage';
+import ComparisonDashboardStage from './components/stages/ComparisonDashboardStage';
+
+class StageErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error, errorInfo) {
+    console.error('Stage rendering error:', error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="max-w-xl mx-auto my-12 p-6 rounded-2xl bg-white dark:bg-[#131E3D] border border-rose-200 dark:border-rose-900/60 shadow-lg text-center space-y-4">
+          <div className="w-12 h-12 mx-auto rounded-full bg-rose-100 dark:bg-rose-950 flex items-center justify-center text-rose-600 text-xl font-bold">
+            !
+          </div>
+          <h2 className="text-sm font-bold text-[#1C2434] dark:text-white">
+            Stage Display Error
+          </h2>
+          <p className="text-xs text-rose-600 dark:text-rose-400 font-mono bg-rose-50 dark:bg-rose-950/40 p-3 rounded-lg overflow-x-auto text-left">
+            {this.state.error?.message || 'An unexpected rendering error occurred.'}
+          </p>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              onClick={() => this.setState({ hasError: false, error: null })}
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-brand-500 text-white hover:bg-brand-600 transition-colors"
+            >
+              Retry Stage
+            </button>
+            <button
+              onClick={() => {
+                this.setState({ hasError: false, error: null });
+                window.location.reload();
+              }}
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 transition-colors"
+            >
+              Reload Page
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function MainContent() {
   const { currentStage, activeProduct } = useProducts();
@@ -28,6 +81,8 @@ function MainContent() {
         return <Approval3DStage key={stageKey} />;
       case 5:
         return <ReferenceSheetStage key={stageKey} />;
+      case 6:
+        return <ComparisonDashboardStage key={stageKey} />;
       default:
         return <InputStage key={stageKey} />;
     }
@@ -49,7 +104,9 @@ function MainContent() {
 
         {/* Scrollable Stage Viewport */}
         <main className="flex-1 overflow-y-auto bg-[#F8FAFC] dark:bg-[#0B1120] pb-12 transition-colors">
-          {renderStage()}
+          <StageErrorBoundary key={currentStage}>
+            {renderStage()}
+          </StageErrorBoundary>
         </main>
       </div>
 

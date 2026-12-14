@@ -1,74 +1,70 @@
-import React, { useState, useEffect } from 'react';
-import { useProducts } from '../../context/ProductContext';
-import { validate3D } from '../../services/api';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useProducts } from '../../context/productContextCore';
+import { validate3D, getJobArtifacts } from '../../services/api';
+import { downloadPipelineReport } from '../../services/reportGenerator';
+import { extractArtifactLineageUrls, resolveAssetUrl, sanitizeDownloadFilename } from '../../utils/urlUtils';
 import ThreeCADViewer from '../viewport/ThreeCADViewer';
-import { 
-  CheckCircle2, 
-  XCircle, 
-  Download, 
-  Sparkles, 
-  ArrowLeft, 
-  ShieldCheck, 
-  Box, 
-  Check, 
-  Clock, 
-  FileText,
+import {
+  CheckCircle2,
+  XCircle,
+  Download,
+  ArrowLeft,
+  ShieldCheck,
   AlertCircle,
   Loader2,
-  Trash2
+  Trash2,
+  Lock,
+  FileText,
 } from 'lucide-react';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:5000';
-
 export default function Approval3DStage() {
-  const { activeProduct, updateActiveProduct, setCurrentStage, deleteProduct } = useProducts();
+  const {
+    activeProduct,
+    updateActiveProduct,
+    setCurrentStage,
+    deleteProduct,
+    workflowMode,
+    automatedRunState,
+  } = useProducts();
 
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(activeProduct?.validationResult || null);
+  const [artifactsList, setArtifactsList] = useState(activeProduct?.reconstructionArtifacts || []);
+  const [inspectRawGlb, setInspectRawGlb] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const activeIdRef = useRef(activeProduct?.id);
   const activeModelUrlRef = useRef(activeProduct?.modelUrl);
 
-  useEffect(() => {
-    activeIdRef.current = activeProduct?.id;
-    activeModelUrlRef.current = activeProduct?.modelUrl;
-    setValidationResult(activeProduct?.validationResult || null);
-  }, [activeProduct?.id, activeProduct?.modelUrl, activeProduct?.validationResult]);
-
-  useEffect(() => {
-    if (activeProduct?.modelUrl && !activeProduct?.validationResult && !validating) {
-      runValidation();
-    }
-  }, [activeProduct?.id, activeProduct?.modelUrl, activeProduct?.validationResult]);
-
-  const runValidation = async () => {
+  const runValidation = useCallback(async () => {
     const currentId = activeProduct?.id;
     const currentModelUrl = activeProduct?.modelUrl;
     const currentModelPath = activeProduct?.modelPath;
-
+    const currentJobId = activeProduct?.reconstructionJobId;
     if (!currentModelUrl) return;
 
     setValidating(true);
     try {
-      const payload = {
+      const res = await validate3D({
         model_url: currentModelUrl,
-        model_path: currentModelPath
-      };
-      const res = await validate3D(payload);
+        model_path: currentModelPath,
+        job_id: currentJobId,
+        product_id: currentId,
+      });
       if (activeIdRef.current === currentId) {
         setValidationResult(res);
       }
       updateActiveProduct({
         validationResult: res,
-        status: res.valid ? 'APPROVED' : 'FAILED'
+        status: res.valid ? 'APPROVED' : 'FAILED',
       });
     } catch (err) {
       console.error('Validation error:', err);
       const fallbackFail = {
         valid: false,
-        error: err.message || 'Mesh asset validation failed.'
+        error_code: err.error_code || 'VALIDATION_ERROR',
+        error: err.message || 'Mesh asset validation failed.',
       };
       if (activeIdRef.current === currentId) {
         setValidationResult(fallbackFail);
@@ -79,7 +75,35 @@ export default function Approval3DStage() {
         setValidating(false);
       }
     }
-  };
+  }, [activeProduct, updateActiveProduct]);
+
+  useEffect(() => {
+    activeIdRef.current = activeProduct?.id;
+    activeModelUrlRef.current = activeProduct?.modelUrl;
+    setValidationResult(activeProduct?.validationResult || null);
+    setArtifactsList(activeProduct?.reconstructionArtifacts || []);
+    setInspectRawGlb(false);
+  }, [activeProduct?.id, activeProduct?.modelUrl, activeProduct?.validationResult, activeProduct?.reconstructionArtifacts]);
+
+  useEffect(() => {
+    if (activeProduct?.modelUrl && !activeProduct?.validationResult && !validating) {
+      runValidation();
+    }
+  }, [activeProduct?.id, activeProduct?.modelUrl, activeProduct?.validationResult, validating, runValidation]);
+
+  useEffect(() => {
+    const lookupKey = activeProduct?.reconstructionJobId || activeProduct?.id;
+    if (!lookupKey || !activeProduct?.modelUrl || (activeProduct?.reconstructionArtifacts?.length > 0)) {
+      return;
+    }
+    let cancelled = false;
+    getJobArtifacts(lookupKey).then((res) => {
+      if (!cancelled && res?.success && Array.isArray(res.artifacts)) {
+        setArtifactsList(res.artifacts);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [activeProduct?.id, activeProduct?.reconstructionJobId, activeProduct?.modelUrl, activeProduct?.reconstructionArtifacts?.length]);
 
   const handleDeleteProduct = async () => {
     if (!confirmDelete) {
@@ -92,33 +116,81 @@ export default function Approval3DStage() {
       await deleteProduct(activeProduct?.id);
     } catch (err) {
       console.error('Delete product error:', err);
+    } finally {
       setDeleting(false);
     }
   };
 
-  const handleDownloadGLB = () => {
-    if (!activeProduct?.modelUrl) return;
-    const fullUrl = activeProduct.modelUrl.startsWith('http') 
-      ? activeProduct.modelUrl 
-      : `${API_BASE}${activeProduct.modelUrl}`;
-    
+  const artifactLineage = extractArtifactLineageUrls(activeProduct, artifactsList);
+  const cleanedUrl = artifactLineage.cleanedUrl || resolveAssetUrl(activeProduct?.modelUrl);
+  const rawUrl = artifactLineage.rawUrl;
+  const activeInspectUrl = (inspectRawGlb && rawUrl) ? rawUrl : cleanedUrl;
+
+  const handleDownloadGLB = (rawVersion = false) => {
+    const targetUrl = rawVersion ? rawUrl : cleanedUrl;
+    if (!targetUrl) return;
     const link = document.createElement('a');
-    link.href = fullUrl;
-    link.download = `${(activeProduct?.name || 'model').toLowerCase().replace(/[^a-z0-9]/g, '_')}.glb`;
+    link.href = targetUrl;
+    link.download = sanitizeDownloadFilename(
+      `${activeProduct?.name || 'model'}${rawVersion ? '_raw_uncleaned' : ''}`,
+      'glb'
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
+  const handleDownloadReport = () => {
+    downloadPipelineReport({
+      product: activeProduct,
+      workflowMode: activeProduct?.workflowMode || workflowMode || 'img23d_scraped',
+      pipelineMode: activeProduct?.workflowMode === 'all_4' ? 'automated' : 'single',
+      automatedRunState,
+      validationResult,
+      renderedViews: activeProduct?.renderedViews
+    });
+  };
+
   const checks = validationResult?.checks || {
     generation_completed: !!activeProduct?.modelUrl,
     asset_exists: !!activeProduct?.modelUrl,
-    asset_readable: true,
-    watertight: activeProduct?.meshStats?.watertight ?? true,
-    euler_characteristic: activeProduct?.meshStats?.euler_characteristic ?? 2
+    asset_readable: !!activeProduct?.modelUrl,
+    watertight: activeProduct?.meshStats?.watertight ?? null,
+    euler_characteristic: activeProduct?.meshStats?.euler_characteristic ?? null
   };
+  const qaWarnings = validationResult?.qa_warnings || activeProduct?.qaWarnings || [];
 
   const isValid = validationResult?.valid !== false && !!activeProduct?.modelUrl;
+
+  if (!activeProduct?.modelUrl) {
+    return (
+      <div className="max-w-4xl mx-auto p-6 space-y-6">
+        <div className="tailadmin-card p-8 bg-white dark:bg-[#131E3D] border border-amber-300 dark:border-amber-800 rounded-2xl text-center space-y-4">
+          <div className="w-16 h-16 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 mx-auto flex items-center justify-center">
+            <Lock className="w-8 h-8" />
+          </div>
+          <div>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+              Phase Locked: Upstream Dependency Required
+            </span>
+            <h2 className="text-lg font-bold text-[#1C2434] dark:text-white mt-2">
+              Generated 3D Model Asset Required
+            </h2>
+            <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] max-w-md mx-auto mt-1">
+              3D Approval and mesh validation require a completed 3D reconstruction model. Please execute 3D Reconstruction in Stage 3 first.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCurrentStage(3)}
+            className="px-5 py-2.5 text-xs font-bold text-white bg-brand-500 hover:bg-brand-600 rounded-xl shadow-sm transition-all hover:scale-[1.02] cursor-pointer"
+          >
+            ← Return to Stage 3: 3D Generate
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-5">
@@ -147,23 +219,55 @@ export default function Approval3DStage() {
             </div>
             <p className="text-xs text-[#64748B] dark:text-[#8D9CB8]">
               {isValid 
-                ? 'Automated sanity checks confirmed: model exists, asset loadable, watertight binary GLB.'
+                ? 'Automated sanity checks confirmed: GLB file exists on disk and passed structural mesh validation.'
                 : validationResult?.error || 'Generated asset failed validation sanity checks.'}
             </p>
+            {qaWarnings.length > 0 && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
+                QA Notice: {qaWarnings[0]}
+              </p>
+            )}
           </div>
         </div>
 
         {isValid && (
           <div className="flex items-center gap-2">
             <button
-              onClick={handleDownloadGLB}
-              className="flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98]"
+              onClick={handleDownloadReport}
+              className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-brand-600 dark:text-brand-300 bg-brand-50 dark:bg-brand-950/50 hover:bg-brand-100 dark:hover:bg-brand-900/60 border border-brand-200 dark:border-brand-800 rounded-xl shadow-xs transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+              title="Download comprehensive pipeline audit report with all details, metrics, and output pictures"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Download Pipeline Report</span>
+            </button>
+
+            <button
+              onClick={() => handleDownloadGLB(false)}
+              className="flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download Real .GLB Asset</span>
+              <span>Download Final .GLB</span>
             </button>
+            {rawUrl && (
+              <button
+                onClick={() => handleDownloadGLB(true)}
+                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 border border-amber-200 dark:border-amber-800 rounded-xl cursor-pointer"
+                title="Download pre-cleanup raw GLB output"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Raw .GLB</span>
+              </button>
+            )}
           </div>
         )}
+
+        {/* Predecessor Output Consumption Badge */}
+        <div className="w-full mt-3 pt-3 border-t border-[#E2E8F0] dark:border-[#1E2C52] flex items-center gap-2 text-xs text-brand-600 dark:text-brand-400">
+          <span className="font-semibold text-[#1C2434] dark:text-white">Consuming Predecessor Output:</span>
+          <span className="px-2 py-0.5 rounded bg-brand-50 dark:bg-brand-950/40 border border-brand-200 dark:border-brand-800 font-mono text-[11px]">
+            Stage 3 3D Model: {activeProduct.modelUrl.split('/').pop()}
+          </span>
+        </div>
       </div>
 
       {/* 2. Validation Checklist Scorecard */}
@@ -225,23 +329,98 @@ export default function Approval3DStage() {
               )}
             </div>
             <span className="font-bold text-[#1C2434] dark:text-white">
-              {checks.watertight ? 'Watertight Manifold' : 'Non-watertight'}
+              {checks.watertight === true ? 'Watertight Manifold' : checks.watertight === false ? 'Non-watertight' : 'Unverified'}
             </span>
             <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] block mt-0.5">
-              Euler χ = {checks.euler_characteristic}
+              Euler χ = {checks.euler_characteristic ?? 'N/A'}
             </span>
           </div>
         </div>
+
+        {/* CR2 6-Axis Quality & Lineage Telemetry (No Fabricated Percentages) */}
+        {(() => {
+          const qaAxes = validationResult?.quality_axes || null;
+          const topo = qaAxes?.topological_quality || {};
+          const tex = qaAxes?.texture_completeness || {};
+          const geom = qaAxes?.geometric_validity || {};
+          const rawComps = topo.raw_indexed_components ?? validationResult?.raw_indexed_components ?? activeProduct?.meshStats?.raw_indexed_components;
+          const geomComps = topo.geometric_components ?? validationResult?.geometric_components ?? activeProduct?.meshStats?.geometric_components ?? activeProduct?.meshStats?.components;
+          const faceRatio = topo.largest_component_face_ratio ?? validationResult?.largest_component_face_ratio;
+          const areaRatio = topo.largest_component_area_ratio ?? validationResult?.largest_component_area_ratio;
+
+          return (
+            <div className="mt-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E2C52] space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
+                <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
+                  <span className="text-[#64748B] dark:text-[#8D9CB8] font-semibold block">Topology &amp; UV Splits (CR2)</span>
+                  <span className="font-mono font-bold text-[#1C2434] dark:text-white block mt-0.5">
+                    {geomComps != null ? `${geomComps} geom shell(s)` : 'Unmeasured'}
+                    {rawComps != null && rawComps !== geomComps ? ` • ${rawComps} raw indexed` : ''}
+                  </span>
+                  {faceRatio != null && (
+                    <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] block mt-0.5">
+                      Largest shell: {Math.round(Number(faceRatio) * 100)}% faces
+                      {areaRatio != null ? ` / ${Math.round(Number(areaRatio) * 100)}% area` : ''}
+                    </span>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
+                  <span className="text-[#64748B] dark:text-[#8D9CB8] font-semibold block">Texture &amp; Winding Gate</span>
+                  <span className="font-bold text-[#1C2434] dark:text-white block mt-0.5">
+                    {tex.has_uvs === false ? 'Missing UVs' : `${tex.texture_count ?? 0} Texture(s)`} •{' '}
+                    {geom.is_winding_consistent === false ? 'Inconsistent Winding' : 'Winding OK'}
+                  </span>
+                  <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] block mt-0.5">
+                    Visual Fidelity: {qaAxes?.visual_fidelity?.evaluated ? 'Evaluated' : 'Not auto-evaluated'}
+                  </span>
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
+                  <span className="text-[#64748B] dark:text-[#8D9CB8] font-semibold block">Production Suitability &amp; Lineage</span>
+                  <span className="font-mono font-bold text-[#1C2434] dark:text-white block mt-0.5">
+                    {qaAxes?.production_suitability || 'pending_review'}
+                  </span>
+                  {artifactLineage.cleanedSha256 && (
+                    <span className="text-[10px] font-mono text-[#64748B] dark:text-[#8D9CB8] block mt-0.5 truncate" title={artifactLineage.cleanedSha256}>
+                      SHA-256: {artifactLineage.cleanedSha256.slice(0, 16)}…
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* 3. 3D Model Viewport */}
       <div className="tailadmin-card p-6 bg-white dark:bg-[#131E3D]">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[#1C2434] dark:text-white mb-3">
-          Final 3D Asset Inspection
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[#1C2434] dark:text-white">
+            Final 3D Asset Inspection
+          </h2>
+          {rawUrl && (
+            <div className="flex items-center gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setInspectRawGlb(false)}
+                className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${!inspectRawGlb ? 'bg-brand-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
+              >
+                Cleaned Final GLB
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectRawGlb(true)}
+                className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${inspectRawGlb ? 'bg-amber-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
+              >
+                Raw Uncleaned GLB
+              </button>
+            </div>
+          )}
+        </div>
         <ThreeCADViewer
-          modelUrl={activeProduct?.modelUrl}
-          productName={activeProduct?.name || '3D Product Model'}
+          modelUrl={activeInspectUrl}
+          productName={`${activeProduct?.name || '3D Product Model'}${inspectRawGlb && rawUrl ? ' (Raw Uncleaned)' : ''}`}
           meshStats={activeProduct?.meshStats}
         />
 
@@ -273,9 +452,18 @@ export default function Approval3DStage() {
 
           <div className="flex items-center gap-3">
             <button
-              onClick={handleDownloadGLB}
+              onClick={handleDownloadReport}
+              className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-950/30 hover:bg-brand-100 dark:hover:bg-brand-900/40 border border-brand-200 dark:border-brand-800 rounded-xl transition-all cursor-pointer"
+              title="Download full pipeline audit report"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Download Report</span>
+            </button>
+
+            <button
+              onClick={() => handleDownloadGLB(false)}
               disabled={!isValid}
-              className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#1C2434] dark:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 rounded-xl transition-all"
+              className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#1C2434] dark:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 rounded-xl transition-all cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Download .GLB</span>

@@ -1,21 +1,19 @@
 import React from 'react';
-import { useProducts } from '../../context/ProductContext';
-import { 
-  Search, 
-  Moon, 
-  Sun, 
-  Bell, 
-  Box, 
-  Layers, 
-  CheckCircle2, 
-  SlidersHorizontal,
+import { useProducts } from '../../context/productContextCore';
+import {
+  Search,
+  Moon,
+  Sun,
+  Bell,
+  Box,
   ChevronDown,
-  Sparkles,
-  User
+  User,
 } from 'lucide-react';
+import { POLLING_ACTIVE_STATUSES } from '../../utils/automatedRunner';
 
 export default function Header() {
-  const { darkMode, setDarkMode, searchQuery, setSearchQuery, activeProduct } = useProducts();
+  const { darkMode, toggleDarkMode, searchQuery, setSearchQuery, notifications = [], dismissNotification } = useProducts();
+  const [notifOpen, setNotifOpen] = React.useState(false);
 
   return (
     <header className="sticky top-0 z-40 flex items-center justify-between h-16 px-6 bg-white border-b border-[#E2E8F0] dark:bg-[#0E172E] dark:border-[#1E2C52] shadow-sm transition-colors">
@@ -61,23 +59,73 @@ export default function Header() {
         {/* Active Jobs Widget */}
         <ActiveJobsWidget />
 
-        {/* Dark/Light Mode Toggle */}
+        {/* Instant Dark/Light Mode Toggle */}
         <button
-          onClick={() => setDarkMode(!darkMode)}
-          aria-label="Toggle Dark Mode"
-          className="p-2 rounded-xl text-[#64748B] dark:text-[#8D9CB8] hover:bg-[#F1F5F9] dark:hover:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] transition-colors"
+          onClick={toggleDarkMode}
+          type="button"
+          aria-label={darkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          title={darkMode ? "Switch to Light Mode (Instant)" : "Switch to Dark Mode (Instant)"}
+          className="relative p-2 rounded-xl text-[#64748B] dark:text-[#94A3B8] hover:text-[#1C2434] dark:hover:text-white bg-[#F1F5F9]/80 dark:bg-[#111726] hover:bg-slate-200 dark:hover:bg-[#172033] border border-[#CBD5E1] dark:border-white/10 shadow-xs cursor-pointer active:scale-95 transition-transform"
         >
-          {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-[#64748B]" />}
+          {darkMode ? (
+            <Sun className="w-4 h-4 text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.5)] transition-all" />
+          ) : (
+            <Moon className="w-4 h-4 text-slate-600 transition-all" />
+          )}
         </button>
 
         {/* Notifications */}
-        <button 
-          aria-label="Notifications"
-          className="p-2 relative rounded-xl text-[#64748B] dark:text-[#8D9CB8] hover:bg-[#F1F5F9] dark:hover:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] transition-colors"
-        >
-          <Bell className="w-4 h-4" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-brand-500 rounded-full"></span>
-        </button>
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setNotifOpen((prev) => !prev)}
+            aria-label={`Notifications (${notifications.length})`}
+            aria-expanded={notifOpen}
+            className="p-2 relative rounded-xl text-[#64748B] dark:text-[#8D9CB8] hover:bg-[#F1F5F9] dark:hover:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] transition-colors cursor-pointer"
+          >
+            <Bell className="w-4 h-4" />
+            {notifications.length > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-brand-500 rounded-full"></span>
+            )}
+          </button>
+
+          {notifOpen && (
+            <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#0E172E] border border-[#CBD5E1] dark:border-[#1E2C52] rounded-2xl shadow-xl z-50 p-3 space-y-2">
+              <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0] dark:border-[#1E2C52]">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#64748B] dark:text-[#8D9CB8]">
+                  Activity Notices
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  {notifications.length}
+                </span>
+              </div>
+              {notifications.length === 0 ? (
+                <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] py-3 text-center">
+                  No recent alerts
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                  {notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className="p-2 rounded-xl bg-[#F8FAFC] dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] flex items-start justify-between gap-2 text-[11px]"
+                    >
+                      <span className="text-[#1C2434] dark:text-slate-200">{n.message}</span>
+                      <button
+                        type="button"
+                        onClick={() => dismissNotification(n.id)}
+                        className="text-slate-400 hover:text-slate-600 dark:hover:text-white px-1 cursor-pointer"
+                        aria-label="Dismiss notice"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         <div className="h-6 w-px bg-[#E2E8F0] dark:bg-[#1E2C52]"></div>
 
@@ -106,10 +154,10 @@ function ActiveJobsWidget() {
   const [isOpen, setIsOpen] = React.useState(false);
 
   const activeResearch = Object.values(researchJobs || {}).filter(
-    j => j && (j.status === 'RUNNING' || j.status === 'QUEUED')
+    j => j && POLLING_ACTIVE_STATUSES.has(String(j.status || '').toUpperCase())
   );
   const activeReconstruct = Object.values(reconstructionJobs || {}).filter(
-    j => j && (j.status === 'RECONSTRUCTING' || j.status === 'QUEUED')
+    j => j && POLLING_ACTIVE_STATUSES.has(String(j.status || '').toUpperCase())
   );
 
   const totalActive = activeResearch.length + activeReconstruct.length;

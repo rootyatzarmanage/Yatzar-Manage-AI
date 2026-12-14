@@ -6,7 +6,6 @@ into a reliable, diversified, multi-family search strategy.
 Eliminates single point of failure on user free-text prompts.
 """
 
-import re
 import logging
 from enum import Enum
 from typing import List, Dict, Any, Optional, Set, Union
@@ -285,6 +284,8 @@ class QueryPlanner:
 
         # -------------------------------------------------------------
         # PASS 2: PRODUCT + VIEWPOINT QUERIES (Priority 0.85 - 0.92)
+        # Note: These are retrieval expansion queries only. Search queries
+        # must NEVER be treated as ground truth viewpoint labels.
         # -------------------------------------------------------------
         # Viewpoint search anchor: use "Brand Model" or "Brand Name" or "Name" without duplicates
         vp_anchor = f'"{brand} {model}"' if (brand and model) else f'"{primary_anchor}"'
@@ -297,11 +298,11 @@ class QueryPlanner:
             2,
             TargetEvidence.FRONT,
             ["brand", "model_number" if model else "product_name"],
-            f"Frontal elevation and face profile of {primary_anchor}",
+            f"Frontal elevation and face profile of {primary_anchor} (retrieval expansion only)",
             "Front Reference"
         )
 
-        # Side Profile
+        # Side Profile & Left / Right Views
         add_q(
             f'{vp_anchor} side profile',
             QueryFamily.PRODUCT_VIEWPOINT,
@@ -312,8 +313,28 @@ class QueryPlanner:
             f"Left/right side orthogonal profile and depth elevation",
             "Side Profile"
         )
+        add_q(
+            f'{vp_anchor} left side view',
+            QueryFamily.PRODUCT_VIEWPOINT,
+            0.89,
+            2,
+            TargetEvidence.SIDE,
+            ["brand", "model_number" if model else "product_name"],
+            f"Left side profile elevation of {primary_anchor}",
+            "Side Profile"
+        )
+        add_q(
+            f'{vp_anchor} right side view',
+            QueryFamily.PRODUCT_VIEWPOINT,
+            0.89,
+            2,
+            TargetEvidence.SIDE,
+            ["brand", "model_number" if model else "product_name"],
+            f"Right side profile elevation of {primary_anchor}",
+            "Side Profile"
+        )
 
-        # Rear View
+        # Rear & Back View
         add_q(
             f'{vp_anchor} rear view',
             QueryFamily.PRODUCT_VIEWPOINT,
@@ -322,6 +343,16 @@ class QueryPlanner:
             TargetEvidence.REAR,
             ["brand", "model_number" if model else "product_name"],
             f"Rear panel, back face, connection ports and rear brackets",
+            "Rear View"
+        )
+        add_q(
+            f'{vp_anchor} back view',
+            QueryFamily.PRODUCT_VIEWPOINT,
+            0.89,
+            2,
+            TargetEvidence.REAR,
+            ["brand", "model_number" if model else "product_name"],
+            f"Back face elevation and rear casing of {primary_anchor}",
             "Rear View"
         )
 
@@ -349,7 +380,7 @@ class QueryPlanner:
             "Rear View"
         )
 
-        # Isometric Angle
+        # Isometric / Three-Quarter Angle
         add_q(
             f'{vp_anchor} isometric 3D angle',
             QueryFamily.PRODUCT_VIEWPOINT,
@@ -358,6 +389,18 @@ class QueryPlanner:
             TargetEvidence.ISOMETRIC,
             ["brand", "model_number" if model else "product_name"],
             f"Isometric 3D angle showing multiple orthogonal faces simultaneously",
+            "Isometric Angle"
+        )
+
+        # 360 Spin / Multi-Angle
+        add_q(
+            f'{vp_anchor} 360 spin multi-angle',
+            QueryFamily.PRODUCT_VIEWPOINT,
+            0.85,
+            2,
+            TargetEvidence.ISOMETRIC,
+            ["brand", "model_number" if model else "product_name"],
+            f"Multi-angle 360 spin sequence or turntable reference",
             "Isometric Angle"
         )
 
@@ -604,11 +647,3 @@ class QueryPlanner:
         # Sort queries: pass_stage ascending (1 -> 2 -> 3 -> 4), priority descending
         planned_queries.sort(key=lambda x: (x.pass_stage, -x.priority))
         return planned_queries
-
-
-def plan_retrieval_queries(
-    identity: Union[ProductIdentity, CanonicalProductIdentity, Dict[str, Any]],
-    max_stage: int = 3
-) -> List[PlannedQuery]:
-    """Convenience helper function for query planning."""
-    return QueryPlanner.plan(identity, max_stage=max_stage)

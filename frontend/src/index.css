@@ -5,8 +5,11 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    color-scheme: light dark;
+  }
   body {
-    @apply bg-[#F1F5F9] text-[#1C2434] antialiased dark:bg-[#0B1120] dark:text-[#FFFFFF] font-sans;
+    @apply bg-[#F1F5F9] text-[#1C2434] antialiased dark:bg-[#080B11] dark:text-[#F8FAFC] font-sans;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
 }
@@ -24,27 +27,56 @@
   border-radius: 9999px;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: #1E2C52;
+  background: rgba(255, 255, 255, 0.16);
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: #2E4172;
+  background: rgba(255, 255, 255, 0.28);
 }
 
-/* TailAdmin Card styling matching exact dark mode screenshot */
+/* TailAdmin Card styling with Remastered Dark Mode Depth */
 .tailadmin-card {
-  @apply bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl shadow-tailadmin-card;
+  @apply bg-white dark:bg-[#111726] border border-[#E2E8F0] dark:border-white/10 rounded-2xl shadow-tailadmin-card;
+}
+.dark .tailadmin-card {
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 8px 24px -4px rgba(0, 0, 0, 0.45);
 }
 
-/* Input fields matching screenshot */
-.tailadmin-input {
-  @apply bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl text-[#1C2434] dark:text-white placeholder-[#94A3B8] dark:placeholder-[#62718E] focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all;
+/* Remastered Dark Mode Overrides across components */
+.dark body {
+  background-color: #080B11 !important;
 }
 
-/* Pulse animation for active AI processing */
-@keyframes subtle-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.85; transform: scale(1.02); }
+.dark header {
+  background-color: #0D121F !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
 }
-.ai-pulsing {
-  animation: subtle-pulse 2.5s infinite ease-in-out;
+
+.dark aside {
+  background-color: #0D121F !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+.dark .dark\:bg-\[\#131E3D\] {
+  background-color: #111726 !important;
+}
+.dark .dark\:bg-\[\#0E172E\] {
+  background-color: #0D121F !important;
+}
+.dark .dark\:bg-\[\#0F1832\] {
+  background-color: #090D16 !important;
+}
+.dark .dark\:bg-\[\#0B1120\] {
+  background-color: #080B11 !important;
+}
+.dark .dark\:border-\[\#1E2C52\] {
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+.dark .dark\:text-\[\#8D9CB8\] {
+  color: #94A3B8 !important;
+}
+.dark .dark\:hover\:bg-\[\#131E3D\]:hover {
+  background-color: #162035 !important;
+}
+.dark .dark\:hover\:bg-\[\#172449\]:hover {
+  background-color: #1A253E !important;
 }
