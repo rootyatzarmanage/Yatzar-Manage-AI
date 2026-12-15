@@ -1,0 +1,66 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+venv/
+.venv/
+ENV/
+env/
+backend/venv/
+
+# Test/tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Yatzar runtime/generated data & caches
+backend/cache/
+backend/scratch/
+scratch/
+output/
+
+# Deep Learning Model Weights & Large Checkpoints
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.onnx
+
+# 3D Mesh & Binary Asset Outputs
+*.glb
+*.gltf
+*.obj
+*.ply
+
+# Standalone Pixal3D runtime artifacts & renders
+standalone_pixal3d/renders/
+standalone_pixal3d/_stage*
+standalone_pixal3d/*.glb
+standalone_pixal3d/*.png
+reports/renders/
+
+# Node
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.lnk
+
+# Filesharing folder (never push)
+filesharing/
+

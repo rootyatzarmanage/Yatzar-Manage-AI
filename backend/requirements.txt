@@ -1,0 +1,64 @@
+# Yatzar Manage AI — Pinned Runtime Requirements (Python 3.13.0 / CUDA 12.6)
+# Install PyTorch CUDA wheels first (see docs/ENVIRONMENT_SETUP.md):
+#   pip install torch==2.10.0+cu126 torchvision==0.25.0+cu126 --index-url https://download.pytorch.org/whl/cu126
+# Then install these pinned runtime packages without blindly upgrading compatible AI versions.
+
+# Web API & Validation
+Flask==3.1.3
+flask-cors==6.0.5
+Werkzeug==3.1.8
+pydantic==2.13.5
+python-dotenv>=1.0.0
+requests==2.34.2
+psutil==7.2.2
+
+# Research & Web Scraping
+playwright==1.63.0
+Scrapy==2.19.0
+beautifulsoup4==4.15.0
+duckduckgo_search==8.1.1
+tldextract==5.3.2
+lxml==6.1.3
+
+# Image Processing & Foreground Segmentation
+numpy==2.5.2
+pillow==12.3.0
+opencv-python-headless==5.0.0.93
+rembg==2.0.85
+onnxruntime-gpu==1.31.0
+PyMatting==1.1.16
+scikit-image==0.26.0
+scikit-learn==1.9.1
+scipy==1.18.1
+
+# AI / Diffusion / Vision / 3D Reconstruction
+torch==2.10.0+cu126
+torchvision==0.25.0+cu126
+diffusers==0.41.0
+transformers==5.19.0
+accelerate==1.15.0
+huggingface_hub==1.33.0
+safetensors==0.8.0
+timm==1.0.30
+kornia==0.8.3
+einops==0.8.2
+easydict==1.13
+omegaconf==2.3.1
+trimesh==5.1.1
+plyfile==1.1.5
+PyYAML==6.0.3
+tqdm==4.70.1
+triton-windows==3.8.0.post29
+
+# External Model Dependencies (Pixal3D & MoGe-2)
+moge @ git+https://github.com/microsoft/MoGe.git@74fbce054ebed49800de42d0ad0e83495065719a
+pipeline @ git+https://github.com/EasternJournalist/pipeline.git@1c511390d90226c00c101f34b84df26a0f8789b4
+utils3d_moge @ git+https://github.com/EasternJournalist/utils3d-moge.git@62f09d58509485564e24d5d9f6aac9ee9ebc0c37
+utils3d @ https://github.com/LDYang694/Storages/releases/download/20260430/utils3d-0.0.2-py3-none-any.whl#sha256=ff63440827d6933807dd06c8a5a2db7e51fd5f33c7f3dddcc766a80e0f419252
+
+# Local Compiled CUDA Wheels (install from standalone_pixal3d/wheels/):
+#   pip install ./standalone_pixal3d/wheels/cumesh-0.0.1-cp313-cp313-win_amd64.whl
+#   pip install ./standalone_pixal3d/wheels/flex_gemm-1.0.0-cp313-cp313-win_amd64.whl
+#   pip install ./standalone_pixal3d/wheels/natten-0.21.6-cp313-cp313-win_amd64.whl
+#   pip install ./standalone_pixal3d/wheels/nvdiffrast-0.4.0-cp313-cp313-win_amd64.whl
+#   pip install ./standalone_pixal3d/wheels/o_voxel-0.0.1-cp313-cp313-win_amd64.whl
