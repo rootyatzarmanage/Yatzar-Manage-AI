@@ -999,6 +999,131 @@
             border-color: var(--primary);
             color: #ffffff;
         }
+
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .btn-history {
+            background: var(--card-bg);
+            color: var(--text-main);
+            border: 1px solid var(--border-color);
+            border-radius: 999px;
+            padding: 8px 14px;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-history:hover {
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+
+        .studio-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .history-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.65);
+            backdrop-filter: blur(4px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 9999;
+            padding: 20px;
+        }
+
+        .history-modal {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            width: 100%;
+            max-width: 780px;
+            max-height: 82vh;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 24px 48px rgba(0, 0, 0, 0.25);
+            overflow: hidden;
+        }
+
+        .history-modal-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .history-modal-head h3 {
+            margin: 0;
+            font-size: 17px;
+            color: var(--text-main);
+        }
+
+        .history-list {
+            padding: 16px 20px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .history-item {
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-md);
+            padding: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .history-meta {
+            flex: 1;
+            min-width: 240px;
+        }
+
+        .history-title {
+            font-weight: 700;
+            font-size: 14px;
+            color: var(--text-main);
+            margin-bottom: 4px;
+        }
+
+        .history-sub {
+            font-size: 12px;
+            color: var(--text-muted);
+            margin-bottom: 8px;
+        }
+
+        .history-thumbs {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+
+        .history-thumbs img {
+            width: 40px;
+            height: 40px;
+            object-fit: cover;
+            border-radius: 6px;
+            border: 1px solid var(--border-color);
+        }
+
+        .history-btns {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
     </style>
 </head>
 
@@ -1010,7 +1135,10 @@
                 <h1>Product Image Finder</h1>
                 <p>Find multi-angle images for any product and generate interactive 3D models</p>
             </div>
-            <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Toggle dark mode">Dark mode</button>
+            <div class="header-actions">
+                <button class="btn-history" id="btn-previous-outputs" type="button" onclick="openPreviousOutputsModal()">Previous Outputs</button>
+                <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Toggle dark mode">Dark mode</button>
+            </div>
         </div>
 
         <div class="main-card">
@@ -1127,6 +1255,9 @@
                 <p id="studio-subtitle">Reconstructing shape & texture from multi-view product shots</p>
             </div>
             <div class="studio-actions">
+                <input type="file" id="open-local-glb" accept=".glb,.gltf" hidden onchange="handleLocalGlbOpen(event)">
+                <button type="button" class="btn-history" onclick="$('open-local-glb').click()">Open .glb</button>
+                <button type="button" class="btn-history" onclick="openPreviousOutputsModal()">Previous Outputs</button>
                 <button type="button" class="btn-download" id="btn-download-glb" disabled onclick="downloadGlb()">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                         stroke-linecap="round" stroke-linejoin="round">
@@ -1638,7 +1769,123 @@
                 a.click();
             }
         }
+
+        let previousOutputsCache = [];
+
+        async function openPreviousOutputsModal() {
+            const modal = $("history-modal");
+            const list = $("history-list");
+            modal.style.display = "flex";
+            list.innerHTML = `<div style="color:var(--text-muted);font-size:13px;">Loading saved models...</div>`;
+            try {
+                const res = await fetch("/previous-outputs");
+                const data = await res.json();
+                previousOutputsCache = data.outputs || [];
+                if (!previousOutputsCache.length) {
+                    list.innerHTML = `<div style="color:var(--text-muted);font-size:13px;">No generated .glb models found yet.</div>`;
+                    return;
+                }
+                list.innerHTML = previousOutputsCache.map((item, idx) => {
+                    const dt = item.created_at ? new Date(item.created_at * 1000).toLocaleString() : "";
+                    const thumbs = (item.source_images || []).slice(0, 6).map(u => `<img src="${u}" alt="source">`).join("");
+                    const imgsLabel = `${(item.source_images || []).length} source images`;
+                    return `
+                        <div class="history-item">
+                            <div class="history-meta">
+                                <div class="history-title">${escapeHtml(item.prompt || item.job_id)} <span style="font-weight:500;color:var(--text-muted);font-size:12px;">(${item.job_id})</span></div>
+                                <div class="history-sub">${escapeHtml(item.pipeline)} • ${item.size_kb} KB • ${imgsLabel}${dt ? " • " + dt : ""}</div>
+                                ${thumbs ? `<div class="history-thumbs">${thumbs}</div>` : ""}
+                            </div>
+                            <div class="history-btns">
+                                <button type="button" class="btn-generate-3d" style="padding:8px 14px;font-size:12px;" onclick="openPreviousOutput(${idx})">Open in 3D Studio</button>
+                                <a class="btn-history" style="text-decoration:none;" href="${item.model_url}" download="${item.model_file}">Download</a>
+                            </div>
+                        </div>
+                    `;
+                }).join("");
+            } catch (e) {
+                list.innerHTML = `<div style="color:#ef4444;font-size:13px;">Failed to load previous outputs: ${e.message}</div>`;
+            }
+        }
+
+        function closePreviousOutputsModal() {
+            $("history-modal").style.display = "none";
+        }
+
+        function openPreviousOutput(idx) {
+            const item = previousOutputsCache[idx];
+            if (!item) return;
+            closePreviousOutputsModal();
+            if (pollInterval) {
+                clearInterval(pollInterval);
+                pollInterval = null;
+            }
+            currentJobId = item.job_id;
+            openStudio();
+
+            const srcs = item.source_images || [];
+            $("source-img-count").textContent = srcs.length;
+            $("source-thumbnails").innerHTML = srcs.map(u => `<img src="${u}" class="source-thumb" alt="Selected view">`).join("");
+
+            $("status-dot").className = "status-pulse-dot done";
+            $("status-title").textContent = "3D Reconstruction Ready!";
+            $("status-percent").textContent = "100%";
+            $("progress-fill").style.width = "100%";
+            $("pipeline-badge").textContent = item.pipeline || "Saved GLB";
+            $("studio-subtitle").textContent = `Loaded saved output: ${item.model_file}`;
+
+            const mv = $("model-viewer");
+            mv.src = item.model_url;
+            mv.style.display = "block";
+            $("viewport-loader").style.display = "none";
+            $("viewport-controls").style.display = "flex";
+            $("btn-download-glb").disabled = false;
+            $("btn-download-glb").onclick = () => window.open(item.model_url, "_blank");
+
+            const logs = [
+                `Loaded previous output: ${item.model_url} (${item.size_kb} KB)`,
+                `Restored ${srcs.length} selected source image(s).`,
+            ];
+            if (item.verdict) logs.push(`Multi-view verdict: ${item.verdict}`);
+            if (item.contact_sheet_url) logs.push(`Contact sheet: ${item.contact_sheet_url}`);
+            $("studio-terminal").innerHTML = logs.map(l => `<div class="log-entry">${escapeHtml(l)}</div>`).join("");
+        }
+
+        function handleLocalGlbOpen(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+            const blobUrl = URL.createObjectURL(file);
+            openStudio();
+            $("status-dot").className = "status-pulse-dot done";
+            $("status-title").textContent = "Local GLB Loaded";
+            $("status-percent").textContent = "100%";
+            $("progress-fill").style.width = "100%";
+            $("pipeline-badge").textContent = "Local GLB File";
+            $("studio-subtitle").textContent = file.name;
+            const mv = $("model-viewer");
+            mv.src = blobUrl;
+            mv.style.display = "block";
+            $("viewport-loader").style.display = "none";
+            $("viewport-controls").style.display = "flex";
+            $("btn-download-glb").disabled = false;
+            $("studio-terminal").innerHTML = `<div class="log-entry">Opened local file: ${escapeHtml(file.name)}</div>`;
+        }
+
+        function escapeHtml(s) {
+            return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        }
     </script>
+
+    <!-- PREVIOUS OUTPUTS MODAL -->
+    <div id="history-modal" class="history-backdrop" onclick="if(event.target===this) closePreviousOutputsModal()">
+        <div class="history-modal">
+            <div class="history-modal-head">
+                <h3>Previous 3D Outputs</h3>
+                <button type="button" class="btn-history" onclick="closePreviousOutputsModal()">Close</button>
+            </div>
+            <div class="history-list" id="history-list"></div>
+        </div>
+    </div>
 </body>
 
 </html>

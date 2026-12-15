@@ -11,7 +11,7 @@ works on laptops without a CUDA GPU. Optional engines, tried in this order:
 Tunables: HULL_RES (voxel grid, default 96), YATZAR_SEGMENTER=heuristic (skip AI matting),
           REMBG_MODEL (matting model, default isnet-general-use).
 """
-import asyncio, base64, io, os, re, shutil, subprocess, sys, time, uuid
+import asyncio, base64, glob, io, json, os, re, shutil, subprocess, sys, time, uuid
 from urllib.parse import urljoin
 
 import httpx, imagehash, numpy as np, torch
@@ -59,7 +59,9 @@ app = FastAPI()
 os.makedirs("uploads", exist_ok=True)
 os.makedirs("uploads/models", exist_ok=True)
 os.makedirs("uploads/jobs", exist_ok=True)
-app.mount("/u", StaticFiles(directory="uploads"))
+os.makedirs("model", exist_ok=True)
+app.mount("/u", StaticFiles(directory="uploads"), name="uploads")
+app.mount("/model", StaticFiles(directory="model"), name="model")
 proc = AutoImageProcessor.from_pretrained("facebook/dinov2-small")
 dino = AutoModel.from_pretrained("facebook/dinov2-small").eval()
 clip = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").eval()
@@ -462,6 +464,43 @@ def get_hunyuan_pipeline(log_cb):
     return _HUNYUAN_PIPELINE
 
 
+def _prepare_hunyuan_views(job_dir: str, views_dir: str, image_paths: list[str], log_cb) -> dict[str, str]:
+    """Pick clean _diag cutouts (front/left/back) when available, else fall back to raw paths."""
+    ready_dir = os.path.join(job_dir, "views", "hunyuan_ready")
+    ready_paths = {n: os.path.join(ready_dir, f"{n}.png") for n in ("front", "left", "back")}
+    if all(os.path.exists(p) for p in ready_paths.values()):
+        log_cb("Using _diag multi-view cutouts (front, left, back) for Hunyuan3D-2mv.")
+        return ready_paths
+
+    import _diag
+    slot_dir = os.path.join(job_dir, "views")
+    slot_candidates = {
+        "front": ["front", "three-quarter"],
+        "left": ["side", "three-quarter"],
+        "back": ["back", "three-quarter_mirrored"],
+    }
+    raw_fallback = {
+        "front": image_paths[0],
+        "left": image_paths[len(image_paths) // 2],
+        "back": image_paths[-1],
+    }
+    view_inputs = {}
+    used_cutouts = []
+    for name, candidates in slot_candidates.items():
+        target = os.path.join(views_dir, f"{name}.png")
+        chosen_slot = next((s for s in candidates if os.path.exists(os.path.join(slot_dir, f"{s}.png"))), None)
+        if chosen_slot:
+            im = Image.open(os.path.join(slot_dir, f"{chosen_slot}.png")).convert("RGBA")
+            _diag.on_color(im).save(target)
+            used_cutouts.append(f"{name}={chosen_slot}")
+        else:
+            Image.open(raw_fallback[name]).convert("RGB").save(target)
+            used_cutouts.append(f"{name}=raw")
+        view_inputs[name] = target
+    log_cb(f"Prepared Hunyuan3D views ({', '.join(used_cutouts)}).")
+    return view_inputs
+
+
 def run_hunyuan_multiview(job_dir: str, image_paths: list[str], output_glb: str, log_cb) -> bool:
     """Generate a shape-first GLB from representative named views using Hunyuan3D-2mv."""
     job_dir = os.path.abspath(job_dir)
@@ -470,19 +509,7 @@ def run_hunyuan_multiview(job_dir: str, image_paths: list[str], output_glb: str,
         raise RuntimeError("Hunyuan3D multiview generation needs at least three selected images.")
     views_dir = os.path.join(job_dir, "hunyuan_views")
     os.makedirs(views_dir, exist_ok=True)
-    # Official 2mv inference accepts named views. Keep every selected image in
-    # the job folder, but use stable representative views for the model API.
-    representative = {
-        "front": image_paths[0],
-        "left": image_paths[len(image_paths) // 2],
-        "back": image_paths[-1],
-    }
-    view_inputs = {}
-    for name, source in representative.items():
-        target = os.path.join(views_dir, f"{name}.png")
-        Image.open(source).convert("RGB").save(target)
-        view_inputs[name] = target
-    log_cb("Preparing front, left, and back representative views for Hunyuan3D-2mv...")
+    view_inputs = _prepare_hunyuan_views(job_dir, views_dir, image_paths, log_cb)
     pipeline = get_hunyuan_pipeline(log_cb)
     log_cb("Generating AI-assisted shape mesh locally with Hunyuan3D-2mv...")
     mesh = pipeline(
@@ -924,6 +951,30 @@ def run_colmap_only(job_dir: str, images: list[Image.Image], output_glb: str, lo
         return False
 
 
+def run_diag_views(job_id: str, job_dir: str, image_paths: list[str], product: str, log_cb) -> dict | None:
+    """Run _diag multi-angle view builder to segment, filter, and classify job images."""
+    try:
+        import _diag
+        if _diag._CLIP is None:
+            _diag._CLIP = (clip, cproc)
+        out_dir = os.path.join(job_dir, "views")
+        os.makedirs(out_dir, exist_ok=True)
+        log_cb(f"Building canonical multi-view cutouts with _diag ({len(image_paths)} images)...")
+        report = _diag.build(image_paths, out_dir, product, 512)
+        diag_dir = f"{job_id}diag"
+        shutil.copytree(out_dir, diag_dir, dirs_exist_ok=True)
+        chosen = list(report.get("chosen", {}).keys())
+        missing = report.get("missing", [])
+        log_cb(
+            f"Multi-view build: {report.get('verdict', 'done')} | "
+            f"chosen={chosen} | missing={missing} | hunyuan_ready={report.get('hunyuan_ready')} | saved {diag_dir}/"
+        )
+        return report
+    except Exception as exc:
+        log_cb(f"Warning: _diag multi-view builder failed ({exc}); continuing with raw images.")
+        return None
+
+
 async def execute_3d_job(job_id: str, urls: list[str], angles: list[str], prompt: str, product_id: str):
     """Background async worker: run every available engine until one yields a GLB."""
     def log(msg: str):
@@ -939,7 +990,8 @@ async def execute_3d_job(job_id: str, urls: list[str], angles: list[str], prompt
 
     job_dir = os.path.join("uploads", "jobs", job_id)
     os.makedirs(job_dir, exist_ok=True)
-    output_glb = os.path.join("uploads", "models", f"{job_id}.glb")
+    output_glb = os.path.join("model", f"{job_id}.glb")
+    legacy_glb = os.path.join("uploads", "models", f"{job_id}.glb")
 
     try:
         log("Downloading and validating selected source images...")
@@ -975,6 +1027,20 @@ async def execute_3d_job(job_id: str, urls: list[str], angles: list[str], prompt
             source_image.save(path, format="PNG")
             image_paths.append(path)
 
+        product_label = (prompt or "product").strip() or "product"
+        diag_report = await asyncio.to_thread(run_diag_views, job_id, job_dir, image_paths, product_label, log)
+        if diag_report is not None:
+            job["views"] = {
+                "verdict": diag_report.get("verdict"),
+                "chosen": diag_report.get("chosen"),
+                "missing": diag_report.get("missing"),
+                "hunyuan_ready": diag_report.get("hunyuan_ready"),
+                "contact_sheet_url": f"/u/jobs/{job_id}/views/contact_sheet.png",
+                "debug_sheet_url": f"/u/jobs/{job_id}/views/debug_sheet.png",
+                "report_url": f"/u/jobs/{job_id}/views/report.json",
+            }
+        job["progress"] = 35
+
         # Engines are tried in order of quality; the CPU carver always works locally.
         can_hunyuan, hunyuan_why = hunyuan_available()
         can_colmap = bool(colmap_executable())
@@ -1008,11 +1074,30 @@ async def execute_3d_job(job_id: str, urls: list[str], angles: list[str], prompt
                 failures.append(f"{label}: {exc}")
                 log(f"{label} failed: {exc}")
             if success and os.path.exists(output_glb) and os.path.getsize(output_glb) > 1024:
+                try:
+                    shutil.copy2(output_glb, legacy_glb)
+                except OSError:
+                    pass
                 job["status"] = "done"
                 job["progress"] = 100
-                job["model_url"] = f"/u/models/{job_id}.glb"
+                job["model_url"] = f"/model/{job_id}.glb"
                 job["error"] = None
-                log(f"3D model ready via {label}.")
+                meta = {
+                    "job_id": job_id,
+                    "prompt": prompt,
+                    "product_id": product_id,
+                    "pipeline": label,
+                    "created_at": time.time(),
+                    "model_url": job["model_url"],
+                    "source_images": [f"/u/jobs/{job_id}/images/{os.path.basename(p)}" for p in image_paths],
+                    "views": job.get("views"),
+                }
+                try:
+                    with open(os.path.join(job_dir, "job_meta.json"), "w", encoding="utf-8") as mf:
+                        json.dump(meta, mf, indent=2)
+                except OSError:
+                    pass
+                log(f"3D model ready via {label} (saved to model/{job_id}.glb).")
                 return
             if success:
                 failures.append(f"{label}: finished without writing a GLB")
@@ -1060,6 +1145,70 @@ async def generate_3d(req: Generate3DRequest):
     }
     asyncio.create_task(execute_3d_job(job_id, req.urls, req.angles, req.prompt, req.product_id))
     return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/previous-outputs")
+async def list_previous_outputs():
+    """List generated GLB models along with their source images and _diag view sheets."""
+    found: dict[str, tuple[str, str]] = {}
+    for folder, url_prefix in (("model", "/model"), ("uploads/models", "/u/models")):
+        if not os.path.isdir(folder):
+            continue
+        for fname in os.listdir(folder):
+            if not fname.lower().endswith(".glb"):
+                continue
+            jid = os.path.splitext(fname)[0]
+            if jid not in found:
+                found[jid] = (os.path.join(folder, fname), f"{url_prefix}/{fname}")
+
+    items = []
+    for jid, (fpath, model_url) in found.items():
+        try:
+            st = os.stat(fpath)
+        except OSError:
+            continue
+        job_dir = os.path.join("uploads", "jobs", jid)
+        meta = {}
+        meta_path = os.path.join(job_dir, "job_meta.json")
+        if os.path.isfile(meta_path):
+            try:
+                with open(meta_path, encoding="utf-8") as mf:
+                    meta = json.load(mf)
+            except Exception:
+                meta = {}
+
+        src_imgs = meta.get("source_images")
+        if not src_imgs:
+            img_paths = sorted(glob.glob(os.path.join(job_dir, "images", "*.png")))
+            src_imgs = [f"/u/jobs/{jid}/images/{os.path.basename(p)}" for p in img_paths]
+
+        contact_url = None
+        if os.path.isfile(os.path.join(job_dir, "views", "contact_sheet.png")):
+            contact_url = f"/u/jobs/{jid}/views/contact_sheet.png"
+
+        verdict = (meta.get("views") or {}).get("verdict")
+        if not verdict and os.path.isfile(os.path.join(job_dir, "views", "report.json")):
+            try:
+                with open(os.path.join(job_dir, "views", "report.json"), encoding="utf-8") as rf:
+                    verdict = json.load(rf).get("verdict")
+            except Exception:
+                pass
+
+        items.append({
+            "job_id": jid,
+            "model_url": model_url,
+            "model_file": os.path.basename(fpath),
+            "size_kb": round(st.st_size / 1024, 1),
+            "created_at": meta.get("created_at") or st.st_mtime,
+            "prompt": meta.get("prompt") or jid,
+            "pipeline": meta.get("pipeline") or "Saved GLB",
+            "source_images": src_imgs,
+            "contact_sheet_url": contact_url,
+            "verdict": verdict,
+        })
+
+    items.sort(key=lambda x: x["created_at"], reverse=True)
+    return {"outputs": items}
 
 
 @app.get("/generate-3d/{job_id}")
