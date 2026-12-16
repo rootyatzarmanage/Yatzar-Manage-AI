@@ -546,6 +546,26 @@ class YatzarDatabase:
                 )
             return record
 
+    @staticmethod
+    def _sanitize_product_payload(value: Any, _depth: int = 0) -> Any:
+        if _depth > 8:
+            return value
+        if isinstance(value, str):
+            # Avoid storing giant inline base64 data-URLs (>384 KB) inside SQLite data_json
+            if len(value) > 393216 and value.startswith("data:image/"):
+                return None
+            return value
+        if isinstance(value, list):
+            return [YatzarDatabase._sanitize_product_payload(item, _depth + 1) for item in value]
+        if isinstance(value, dict):
+            cleaned: Dict[str, Any] = {}
+            for k, v in value.items():
+                if k == "_allow_tombstone_override":
+                    continue
+                cleaned[k] = YatzarDatabase._sanitize_product_payload(v, _depth + 1)
+            return cleaned
+        return value
+
     def upsert_product(self, record: Dict[str, Any]) -> Dict[str, Any]:
         now = time.time()
         pid = str(record.get("id") or "").strip() or generate_unique_product_id()
@@ -554,16 +574,29 @@ class YatzarDatabase:
                 err = ValueError(f"Product ID '{pid}' was deleted and cannot be overwritten by stale state.")
                 setattr(err, "error_code", "PRODUCT_DELETED")
                 raise err
-            existing_row = self.get_product_row(pid)
-            if existing_row and existing_row.get("deleting"):
-                err = ValueError(f"Product ID '{pid}' is currently being deleted.")
-                setattr(err, "error_code", "PRODUCT_DELETING")
-                raise err
-            existing = existing_row["data"] if existing_row else None
-            created_at = (existing or {}).get("created_at", record.get("created_at", now))
-            merged = {**(existing or {}), **record, "id": pid, "created_at": created_at, "updated_at": now}
-            raw_slug = str(merged.get("slug") or "").strip()
             with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT id, slug, data_json, deleting FROM products WHERE id = ? LIMIT 1",
+                    (pid,),
+                ).fetchone()
+                if row and bool(row["deleting"]):
+                    err = ValueError(f"Product ID '{pid}' is currently being deleted.")
+                    setattr(err, "error_code", "PRODUCT_DELETING")
+                    raise err
+                existing = json.loads(row["data_json"]) if (row and row["data_json"]) else None
+                created_at = (existing or {}).get("created_at", record.get("created_at", now))
+                sanitized_in = self._sanitize_product_payload(record)
+                merged = {**(existing or {}), **sanitized_in, "id": pid, "created_at": created_at, "updated_at": now}
+                merged.setdefault("status", "IN_PROGRESS")
+                raw_slug = str(merged.get("slug") or "").strip()
+                slug_db: Optional[str] = raw_slug or None
+                if slug_db:
+                    conflict = conn.execute(
+                        "SELECT id FROM products WHERE slug = ? AND id != ? LIMIT 1",
+                        (slug_db, pid),
+                    ).fetchone()
+                    if conflict:
+                        slug_db = None
                 conn.execute(
                     """
                     INSERT INTO products (
@@ -584,14 +617,14 @@ class YatzarDatabase:
                     """,
                     (
                         pid,
-                        raw_slug or None,
-                        merged.get("name", ""),
-                        merged.get("status", "IN_PROGRESS"),
-                        merged.get("category", "General"),
-                        merged.get("modelNumber", ""),
-                        merged.get("articleNumber", ""),
-                        merged.get("brand", ""),
-                        merged.get("prompt", ""),
+                        slug_db,
+                        str(merged.get("name") or ""),
+                        str(merged.get("status") or "IN_PROGRESS"),
+                        str(merged.get("category") or "General"),
+                        str(merged.get("modelNumber") or ""),
+                        str(merged.get("articleNumber") or ""),
+                        str(merged.get("brand") or ""),
+                        str(merged.get("prompt") or ""),
                         json.dumps(merged),
                         created_at,
                         now,
@@ -1269,3 +1302,91 @@ class YatzarDatabase:
         d["config"] = json.loads(d.pop("config_json") or "{}")
         d["input_lineage"] = json.loads(d.pop("input_lineage_json") or "{}")
         return d
+
+    def get_execution_timing_baselines(self) -> Dict[str, Dict[str, Any]]:
+        """
+        Aggregates measured durations from real COMPLETED historical jobs in SQLite,
+        excluding TEST-% rows and sub-threshold mock durations so adaptive ETA never
+        gets polluted by fast unit tests.
+        """
+        min_thresholds = {
+            "research": 1.5,
+            "zero123plus": 8.0,
+            "reconstruction": 15.0,
+        }
+        buckets: Dict[str, Dict[str, List[float]]] = {}
+        with self._io_lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT job_kind, engine, workflow_mode, product_id, started_at, completed_at, telemetry_json
+                    FROM jobs
+                    WHERE status = 'COMPLETED'
+                      AND started_at IS NOT NULL
+                      AND completed_at IS NOT NULL
+                      AND completed_at > started_at
+                      AND COALESCE(product_id, '') NOT LIKE 'TEST-%'
+                    ORDER BY completed_at DESC
+                    LIMIT 250
+                    """
+                ).fetchall()
+
+        for r in rows:
+            kind = str(r["job_kind"] or "").strip().lower()
+            engine = str(r["engine"] or "").strip()
+            wf_mode = str(r["workflow_mode"] or "").strip().lower()
+            dur = float(r["completed_at"]) - float(r["started_at"])
+            min_req = min_thresholds.get(kind, 1.0)
+            if dur < min_req:
+                continue
+
+            if kind == "research":
+                key = "research"
+            elif kind == "zero123plus":
+                key = "zero123plus"
+            elif kind == "reconstruction":
+                eng_l = engine.lower()
+                is_mv = ("mv" in eng_l) or ("multi" in eng_l) or (wf_mode == "multiview_explicit")
+                key = "pixal3d-mv" if is_mv else "pixal3d"
+            else:
+                key = kind or "unknown"
+
+            entry = buckets.setdefault(key, {"durations": [], "load_secs": []})
+            entry["durations"].append(dur)
+
+            telem_raw = r["telemetry_json"]
+            if telem_raw:
+                try:
+                    telem = json.loads(telem_raw)
+                    if isinstance(telem, dict) and telem.get("model_load_sec") is not None:
+                        lsec = float(telem["model_load_sec"])
+                        if lsec > 0.0:
+                            entry["load_secs"].append(lsec)
+                except Exception:
+                    pass
+
+        summary: Dict[str, Dict[str, Any]] = {}
+        for key, data in buckets.items():
+            durs = sorted(data["durations"])
+            n = len(durs)
+            if n == 0:
+                continue
+            mid = n // 2
+            median_sec = durs[mid] if (n % 2 == 1) else (durs[mid - 1] + durs[mid]) / 2.0
+            loads = sorted(data["load_secs"])
+            median_load = None
+            if loads:
+                lmid = len(loads) // 2
+                median_load = round(
+                    loads[lmid] if (len(loads) % 2 == 1) else (loads[lmid - 1] + loads[lmid]) / 2.0,
+                    2,
+                )
+            summary[key] = {
+                "sample_count": n,
+                "median_exec_sec": round(median_sec, 2),
+                "min_exec_sec": round(durs[0], 2),
+                "max_exec_sec": round(durs[-1], 2),
+                "median_model_load_sec": median_load,
+                "reliable": n >= 1,
+            }
+        return summary

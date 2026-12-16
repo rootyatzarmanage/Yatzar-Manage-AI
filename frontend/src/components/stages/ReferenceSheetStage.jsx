@@ -20,6 +20,31 @@ import {
 
 const resolveImageUrl = (imgUrl) => resolveAssetUrl(imgUrl);
 
+const EIGHT_VIEW_SPECS = [
+  { key: 'front', title: '1. FRONT VIEW', axis: 'Elevation +Z', modalTitle: 'Front View (Reconstructed 3D GLB)' },
+  { key: 'back', alias: 'rear', title: '2. BACK VIEW', axis: 'Elevation -Z', modalTitle: 'Back View (Reconstructed 3D GLB)' },
+  { key: 'top', title: '3. TOP VIEW', axis: 'Overhead +Y', modalTitle: 'Top View (Reconstructed 3D GLB)' },
+  { key: 'bottom', title: '4. BOTTOM VIEW', axis: 'Underside -Y', modalTitle: 'Bottom View (Reconstructed 3D GLB)' },
+  { key: 'left', title: '5. LEFT VIEW', axis: 'Profile -X', modalTitle: 'Left View (Reconstructed 3D GLB)' },
+  { key: 'right', alias: 'side', title: '6. RIGHT VIEW', axis: 'Profile +X', modalTitle: 'Right View (Reconstructed 3D GLB)' },
+  { key: 'top_right_corner', alias: 'top_3quarter', title: '7. TOP-RIGHT CORNER', axis: 'Iso +X +Y +Z', modalTitle: 'Top-Right Corner View (Reconstructed 3D GLB)' },
+  { key: 'top_left_corner', title: '8. TOP-LEFT CORNER', axis: 'Iso -X +Y +Z', modalTitle: 'Top-Left Corner View (Reconstructed 3D GLB)' },
+];
+
+function hasCompleteEightViews(rv) {
+  if (!rv || typeof rv !== 'object') return false;
+  return Boolean(
+    rv.front &&
+    (rv.back || rv.rear) &&
+    rv.top &&
+    rv.bottom &&
+    rv.left &&
+    (rv.right || rv.side) &&
+    (rv.top_right_corner || rv.top_3quarter) &&
+    rv.top_left_corner
+  );
+}
+
 export default function ReferenceSheetStage() {
   const {
     activeProduct,
@@ -30,19 +55,37 @@ export default function ReferenceSheetStage() {
   } = useProducts();
   const sheetRef = useRef(null);
 
+  const effectiveModelUrl =
+    activeProduct?.modelUrl ||
+    activeProduct?.model_3d ||
+    activeProduct?.directModelUrl ||
+    activeProduct?.automatedResults?.wf4?.modelUrl ||
+    activeProduct?.automatedResults?.wf3?.modelUrl ||
+    null;
+
   const [rendering, setRendering] = useState(false);
   const [renderError, setRenderError] = useState(null);
   const [renderedViews, setRenderedViews] = useState(activeProduct?.renderedViews || null);
   const [previewModalImg, setPreviewModalImg] = useState(null);
 
-  // Determine true original photographic reference image for this 3D specification sheet
+  // Determine true original product input image for this 3D specification sheet
   const getReferenceImage = () => {
-    if (activeProduct?.model_reference_url) {
-      return activeProduct.model_reference_url;
+    // Always prioritize the user's actual original seed / uploaded product photo first
+    if (activeProduct?.thumbnail) {
+      return activeProduct.thumbnail;
+    }
+    if (activeProduct?.seed_image) {
+      return activeProduct.seed_image;
     }
     const selRef = activeProduct?.selected_reference;
+    if (selRef?.original_url) {
+      return selRef.original_url;
+    }
     if (selRef?.url && selRef?.target_evidence !== 'TECHNICAL_DRAWING' && selRef?.angle !== 'Technical View' && selRef?.verified_viewpoint !== 'TECHNICAL') {
       return selRef.url;
+    }
+    if (activeProduct?.model_reference_url) {
+      return activeProduct.model_reference_url;
     }
     const bestRef = activeProduct?.best_reference;
     if (bestRef?.url && bestRef?.target_evidence !== 'TECHNICAL_DRAWING' && bestRef?.angle !== 'Technical View' && bestRef?.verified_viewpoint !== 'TECHNICAL') {
@@ -58,29 +101,34 @@ export default function ReferenceSheetStage() {
     if (photoCandidate?.url) {
       return photoCandidate.url;
     }
-    return selRef?.url || bestRef?.url || activeProduct?.thumbnail || null;
+    return selRef?.url || bestRef?.url || null;
   };
 
   const originalImage = resolveImageUrl(getReferenceImage());
 
   const activeProductIdRef = useRef(activeProduct?.id);
-  const activeModelUrlRef = useRef(activeProduct?.modelUrl);
+  const activeModelUrlRef = useRef(effectiveModelUrl);
+  const renderingRef = useRef(false);
+  const hasEightViews = hasCompleteEightViews(activeProduct?.renderedViews);
 
   const generateMultiViews = useCallback(async (signal = null) => {
+    const abortSig = signal && typeof signal.aborted === 'boolean' ? signal : null;
     const currentId = activeProduct?.id;
-    const currentModelUrl = activeProduct?.modelUrl;
+    const currentModelUrl = effectiveModelUrl;
     if (!currentModelUrl) {
       setRenderError('No 3D model available. Please complete 3D generation first.');
       return;
     }
+    if (renderingRef.current) return;
 
+    renderingRef.current = true;
     setRendering(true);
     setRenderError(null);
 
     try {
       const fullModelUrl = resolveAssetUrl(currentModelUrl);
-      const res = await renderDeterministicViews(fullModelUrl, { signal });
-      if (signal?.aborted) return;
+      const res = await renderDeterministicViews(fullModelUrl, { signal: abortSig });
+      if (abortSig?.aborted) return;
       if (activeProductIdRef.current === currentId) {
         setRenderedViews(res.views);
       }
@@ -90,33 +138,35 @@ export default function ReferenceSheetStage() {
         referenceSheetGeneratedAt: res.renderedAt,
       });
     } catch (err) {
-      if (signal?.aborted) return;
+      if (abortSig?.aborted) return;
       console.error('Multi-view rendering failed:', err);
       if (activeProductIdRef.current === currentId) {
         setRenderError(`Multi-view rendering failed: ${err.message}`);
       }
     } finally {
+      renderingRef.current = false;
       if (activeProductIdRef.current === currentId) {
         setRendering(false);
       }
     }
-  }, [activeProduct?.id, activeProduct?.modelUrl, updateActiveProduct]);
+  }, [activeProduct?.id, effectiveModelUrl, updateActiveProduct]);
 
   useEffect(() => {
     activeProductIdRef.current = activeProduct?.id;
-    activeModelUrlRef.current = activeProduct?.modelUrl;
+    activeModelUrlRef.current = effectiveModelUrl;
     setRenderedViews(activeProduct?.renderedViews || null);
     setRenderError(null);
-  }, [activeProduct?.id, activeProduct?.modelUrl, activeProduct?.renderedViews]);
+  }, [activeProduct?.id, effectiveModelUrl, activeProduct?.renderedViews]);
 
   useEffect(() => {
-    if (!activeProduct?.modelUrl || activeProduct?.renderedViews || rendering) return undefined;
+    if (!effectiveModelUrl || hasEightViews || renderingRef.current) return undefined;
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     generateMultiViews(ctrl?.signal || null);
     return () => {
       try { ctrl?.abort(); } catch { /* ignore */ }
+      renderingRef.current = false;
     };
-  }, [activeProduct?.id, activeProduct?.modelUrl, activeProduct?.renderedViews, rendering, generateMultiViews]);
+  }, [activeProduct?.id, effectiveModelUrl, hasEightViews, generateMultiViews]);
 
   const handleDownloadSheet = () => {
     window.print();
@@ -134,8 +184,8 @@ export default function ReferenceSheetStage() {
   };
 
   const handleDownloadGLB = () => {
-    if (!activeProduct?.modelUrl) return;
-    const fullUrl = resolveAssetUrl(activeProduct.modelUrl);
+    if (!effectiveModelUrl) return;
+    const fullUrl = resolveAssetUrl(effectiveModelUrl);
     if (!fullUrl) return;
 
     const link = document.createElement('a');
@@ -204,11 +254,11 @@ export default function ReferenceSheetStage() {
 
           <button
             onClick={generateMultiViews}
-            disabled={rendering || !activeProduct?.modelUrl}
+            disabled={rendering || !effectiveModelUrl}
             className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-500/10 hover:bg-brand-100 dark:hover:bg-brand-500/20 border border-brand-200 dark:border-brand-500/30 rounded-xl transition-colors disabled:opacity-50"
           >
             {rendering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCw className="w-3.5 h-3.5" />}
-            <span>{rendering ? 'Rendering Views...' : 'Re-render Views'}</span>
+            <span>{rendering ? 'Rendering 8 Views...' : 'Re-render 8 Views'}</span>
           </button>
 
           <button
@@ -431,16 +481,16 @@ export default function ReferenceSheetStage() {
           </div>
 
           {/* ============================================================
-              RIGHT COLUMN: FOUR ACTUAL 3D RECONSTRUCTED VIEWS (7 COLS)
+              RIGHT COLUMN: EIGHT ACTUAL 3D RECONSTRUCTED VIEWS (7 COLS)
               ============================================================ */}
           <div className="lg:col-span-7 space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-[#1C2434] dark:text-white flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5 text-brand-500" />
-                Orthogonal & Perspective 3D Renders (Actual .GLB)
+                Orthogonal &amp; Corner 3D Renders (Actual .GLB)
               </span>
               <span className="text-[11px] text-[#64748B] dark:text-[#8D9CB8]">
-                4 Deterministic Studio Views
+                8 Deterministic Studio Views
               </span>
             </div>
 
@@ -448,107 +498,53 @@ export default function ReferenceSheetStage() {
               <div className="h-96 rounded-2xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] flex flex-col items-center justify-center p-8 text-center space-y-3">
                 <Loader2 className="w-8 h-8 text-brand-500 animate-spin" />
                 <div className="font-bold text-sm text-[#1C2434] dark:text-white">
-                  Rendering Multi-View Orthogonal Perspectives...
+                  Rendering 8 Multi-View 3D Perspectives...
                 </div>
                 <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] max-w-sm">
-                  Loading the reconstructed binary GLB and computing deterministic camera views for Front, Rear, Side, and Top/3-Quarter elevations.
+                  Loading the reconstructed binary GLB and computing deterministic camera views for Front, Back, Top, Bottom, Left, Right, Top-Right Corner, and Top-Left Corner.
                 </p>
               </div>
             ) : renderedViews ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                
-                {/* 1. FRONT VIEW */}
-                <div className="tailadmin-card p-3 bg-[#F8FAFC] dark:bg-[#0F1832] border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl space-y-2 group">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase text-[#1C2434] dark:text-white tracking-wide">
-                      1. FRONT VIEW
-                    </span>
-                    <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] font-mono">Elevation +Z</span>
-                  </div>
-                  <div className="relative aspect-square w-full rounded-lg bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] overflow-hidden flex items-center justify-center p-2">
-                    <img
-                      src={renderedViews.front}
-                      alt="Front View 3D Render"
-                      className="max-h-full max-w-full object-contain rounded transition-transform group-hover:scale-105"
-                    />
-                    <button
-                      onClick={() => setPreviewModalImg({ src: renderedViews.front, title: 'Front View (Reconstructed 3D GLB)' })}
-                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                {EIGHT_VIEW_SPECS.map((spec) => {
+                  const src = renderedViews[spec.key] || (spec.alias ? renderedViews[spec.alias] : null);
+                  return (
+                    <div
+                      key={spec.key}
+                      data-testid={`reference-view-${spec.key}`}
+                      className="tailadmin-card p-3 bg-[#F8FAFC] dark:bg-[#0F1832] border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl space-y-2 group"
                     >
-                      <Maximize2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* 2. REAR VIEW */}
-                <div className="tailadmin-card p-3 bg-[#F8FAFC] dark:bg-[#0F1832] border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl space-y-2 group">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase text-[#1C2434] dark:text-white tracking-wide">
-                      2. REAR VIEW
-                    </span>
-                    <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] font-mono">Elevation -Z</span>
-                  </div>
-                  <div className="relative aspect-square w-full rounded-lg bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] overflow-hidden flex items-center justify-center p-2">
-                    <img
-                      src={renderedViews.rear}
-                      alt="Rear View 3D Render"
-                      className="max-h-full max-w-full object-contain rounded transition-transform group-hover:scale-105"
-                    />
-                    <button
-                      onClick={() => setPreviewModalImg({ src: renderedViews.rear, title: 'Rear View (Reconstructed 3D GLB)' })}
-                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
-                    >
-                      <Maximize2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* 3. SIDE VIEW */}
-                <div className="tailadmin-card p-3 bg-[#F8FAFC] dark:bg-[#0F1832] border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl space-y-2 group">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase text-[#1C2434] dark:text-white tracking-wide">
-                      3. SIDE VIEW
-                    </span>
-                    <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] font-mono">Profile +X</span>
-                  </div>
-                  <div className="relative aspect-square w-full rounded-lg bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] overflow-hidden flex items-center justify-center p-2">
-                    <img
-                      src={renderedViews.side}
-                      alt="Side View 3D Render"
-                      className="max-h-full max-w-full object-contain rounded transition-transform group-hover:scale-105"
-                    />
-                    <button
-                      onClick={() => setPreviewModalImg({ src: renderedViews.side, title: 'Side View (Reconstructed 3D GLB)' })}
-                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
-                    >
-                      <Maximize2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* 4. TOP / 3-QUARTER VIEW */}
-                <div className="tailadmin-card p-3 bg-[#F8FAFC] dark:bg-[#0F1832] border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl space-y-2 group">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase text-[#1C2434] dark:text-white tracking-wide">
-                      4. TOP / 3-QUARTER VIEW
-                    </span>
-                    <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] font-mono">Isometric +XYZ</span>
-                  </div>
-                  <div className="relative aspect-square w-full rounded-lg bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] overflow-hidden flex items-center justify-center p-2">
-                    <img
-                      src={renderedViews.top_3quarter}
-                      alt="Top 3-Quarter 3D Render"
-                      className="max-h-full max-w-full object-contain rounded transition-transform group-hover:scale-105"
-                    />
-                    <button
-                      onClick={() => setPreviewModalImg({ src: renderedViews.top_3quarter, title: 'Top / 3-Quarter View (Reconstructed 3D GLB)' })}
-                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
-                    >
-                      <Maximize2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase text-[#1C2434] dark:text-white tracking-wide">
+                          {spec.title}
+                        </span>
+                        <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] font-mono">{spec.axis}</span>
+                      </div>
+                      <div className="relative aspect-square w-full rounded-lg bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] overflow-hidden flex items-center justify-center p-2">
+                        {src ? (
+                          <>
+                            <img
+                              src={src}
+                              alt={`${spec.title} 3D Render`}
+                              className="max-h-full max-w-full object-contain rounded transition-transform group-hover:scale-105"
+                            />
+                            <button
+                              onClick={() => setPreviewModalImg({ src, title: spec.modalTitle })}
+                              className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                              title="Zoom View"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-[11px] text-[#64748B] dark:text-[#8D9CB8]">
+                            Re-render to capture view
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <div className="h-72 rounded-2xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] flex flex-col items-center justify-center p-6 text-center space-y-3">
@@ -560,7 +556,7 @@ export default function ReferenceSheetStage() {
                   onClick={generateMultiViews}
                   className="px-4 py-2 text-xs font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl"
                 >
-                  Generate 4 Multi-Views Now
+                  Generate 8 Multi-Views Now
                 </button>
               </div>
             )}
@@ -577,7 +573,7 @@ export default function ReferenceSheetStage() {
               </div>
               <button
                 onClick={handleDownloadGLB}
-                disabled={!activeProduct?.modelUrl}
+                disabled={!effectiveModelUrl}
                 className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl shadow-xs transition-all disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />

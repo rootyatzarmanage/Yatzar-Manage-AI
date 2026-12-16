@@ -3,6 +3,7 @@ import { useProducts } from '../../context/productContextCore';
 import { hasDownstreamOutputs } from '../../utils/selectionState';
 import { resolveAssetUrl } from '../../utils/urlUtils';
 import { validateWorkflowSubmissionPayload } from '../../utils/workflowPayloads';
+import { uploadCustomReferenceImage } from '../../services/api';
 import {
   UploadCloud,
   Search,
@@ -22,15 +23,17 @@ import {
 export default function InputStage() {
   const { 
     products = [],
-    selectProduct,
     activeProduct, 
-    updateActiveProduct, 
+    updateActiveProduct,
+    updateProductById,
     startResearch, 
     activeResearchJob, 
     isProcessing,
     setCurrentStage,
     workflowMode,
     setWorkflowMode,
+    pipelineMode,
+    setPipelineMode,
     isGeneratingViews,
     viewGenStatus: _viewGenStatus,
     synthesizeProductViews,
@@ -43,14 +46,14 @@ export default function InputStage() {
     addNotification,
   } = useProducts();
 
-  // Execution mode: 'single' (custom single workflow) | 'automated' (4-workflow demo)
-  const [pipelineMode, setPipelineMode] = useState('single');
   const [pendingStage0Invalidation, setPendingStage0Invalidation] = useState(null);
   const [inputValidationError, setInputValidationError] = useState(null);
 
   const buildDraftFromProduct = (prod) => ({
     id: prod?.id || '',
+    sku: prod?.sku ?? prod?.product_sku ?? prod?.id ?? '',
     name: prod?.name || '',
+    brand: prod?.brand || prod?.manufacturer || '',
     prompt: prod?.prompt || prod?.description || '',
     modelNumber: prod?.modelNumber || prod?.articleNumber || '',
     category: prod?.category || 'General',
@@ -78,77 +81,172 @@ export default function InputStage() {
     setDraft(prev => ({ ...prev, [field]: value }));
   };
 
-  // Commit field to global context on blur
+  // Commit field strictly to the tracked product ID (never mutates primary key `id` or leaks across switch)
   const handleBlur = (field) => {
+    const targetId = trackedProductId || activeProduct?.id;
+    if (!targetId) return;
     const value = draft[field];
     const updateObj = { [field]: value };
+    if (field === 'sku') {
+      updateObj.product_sku = value;
+    }
     if (field === 'prompt') {
       updateObj.description = value;
     }
-    updateActiveProduct(updateObj);
+    if (field === 'modelNumber') {
+      updateObj.articleNumber = value;
+      updateObj.model_number = value;
+      updateObj.article_number = value;
+    }
+    if (field === 'brand') {
+      updateObj.manufacturer = value;
+    }
+    if (field === 'name') {
+      const prevName = String(activeProduct?.name || '').trim().toLowerCase();
+      const nextName = String(value || '').trim().toLowerCase();
+      if (prevName && nextName && prevName !== nextName) {
+        updateObj.brand = '';
+        updateObj.manufacturer = '';
+        updateObj.selected_reference = null;
+        updateObj.best_reference = null;
+        updateObj.selected_references = [];
+        updateObj.approved_views = [];
+        updateObj.allow_single_view_fallback = false;
+      }
+    }
+    updateProductById(targetId, updateObj);
   };
 
   const handleImageUpload = (e) => {
     const file = e.target.files[0];
     if (file) {
+      const targetProdId = activeProduct?.id || trackedProductId || 'PROD-UPLOAD';
       const reader = new FileReader();
       reader.onload = (event) => {
         const base64Url = event.target.result;
-        setDraft(prev => ({
-          ...prev,
+        if ((activeProduct?.id || trackedProductId) === targetProdId) {
+          setDraft(prev => ({
+            ...prev,
+            thumbnail: base64Url,
+            imageFile: file
+          }));
+        }
+        updateProductById(targetProdId, {
           thumbnail: base64Url,
-          imageFile: file
-        }));
-        updateActiveProduct({ 
-          thumbnail: base64Url, 
-          imageFile: file 
+          seed_image: base64Url,
+          imageFile: file,
+          selected_reference: null,
+          best_reference: null,
+          selected_references: [],
+          approved_views: [],
+          model_reference_url: null,
+          allow_generated_views: false,
+          allow_single_view_fallback: false,
         });
       };
       reader.readAsDataURL(file);
+
+      // Persist durable /cache/uploads/... asset URL on backend pinned strictly to targetProdId
+      uploadCustomReferenceImage(targetProdId, file, 'UNKNOWN')
+        .then((res) => {
+          const uploadedUrl = res?.candidate?.url || res?.url;
+          if (res?.success && uploadedUrl) {
+            if ((activeProduct?.id || trackedProductId) === targetProdId) {
+              setDraft((prev) => ({
+                ...prev,
+                thumbnail: uploadedUrl,
+              }));
+            }
+            updateProductById(targetProdId, {
+              thumbnail: uploadedUrl,
+              seed_image: uploadedUrl,
+              selected_reference: null,
+              best_reference: null,
+              selected_references: [],
+              approved_views: [],
+              model_reference_url: null,
+              allow_generated_views: false,
+              allow_single_view_fallback: false,
+            });
+          }
+        })
+        .catch(() => {});
     }
   };
 
-  // Build clean payload from draft
-  const getPayload = () => ({
-    ...activeProduct,
-    ...draft,
-    prompt: draft.prompt || '',
-    description: draft.prompt || '',
-    id: draft.id || `PROD-${Date.now().toString().slice(-4)}`,
-    name: draft.name || 'Custom Product',
-    modelNumber: draft.modelNumber || '',
-    category: draft.category || 'General',
-    color: draft.color || '',
-    finish: draft.finish || '',
-    width: draft.width !== '' && draft.width !== undefined ? Number(draft.width) : '',
-    height: draft.height !== '' && draft.height !== undefined ? Number(draft.height) : '',
-    depth: draft.depth !== '' && draft.depth !== undefined ? Number(draft.depth) : '',
-    thumbnail: draft.thumbnail || '',
-    imageFile: draft.imageFile || null,
-    workflowMode: workflowMode
-  });
+  // Build clean payload from draft keeping immutable activeProduct.id
+  const getPayload = () => {
+    const safeRecordId = activeProduct?.id || draft.id || `PROD-${Date.now().toString().slice(-4)}`;
+    return {
+      ...activeProduct,
+      ...draft,
+      id: safeRecordId,
+      sku: draft.sku || draft.modelNumber || safeRecordId,
+      product_sku: draft.sku || draft.modelNumber || safeRecordId,
+      prompt: draft.prompt || '',
+      description: draft.prompt || '',
+      name: draft.name || 'Custom Product',
+      brand: draft.brand || '',
+      manufacturer: draft.brand || '',
+      modelNumber: draft.modelNumber || '',
+      articleNumber: draft.modelNumber || '',
+      category: draft.category || 'General',
+      color: draft.color || '',
+      finish: draft.finish || '',
+      width: draft.width !== '' && draft.width !== undefined ? Number(draft.width) : '',
+      height: draft.height !== '' && draft.height !== undefined ? Number(draft.height) : '',
+      depth: draft.depth !== '' && draft.depth !== undefined ? Number(draft.depth) : '',
+      thumbnail: draft.thumbnail || '',
+      seed_image: draft.thumbnail || activeProduct?.seed_image || '',
+      imageFile: draft.imageFile || null,
+      workflowMode: workflowMode,
+    };
+  };
+
+  const applyCleanInputCopy = (source, { labelSuffix = '' } = {}) => {
+    if (!source) return;
+    const safeRecordId = activeProduct?.id || draft.id;
+    const cleanThumb = source.thumbnail
+      ? (source.thumbnail.startsWith('data:') ? source.thumbnail : resolveAssetUrl(source.thumbnail))
+      : '';
+    const updated = {
+      id: safeRecordId,
+      sku: source.sku || source.modelNumber || source.id || '',
+      product_sku: source.sku || source.modelNumber || source.id || '',
+      name: source.name ? `${source.name}${labelSuffix}` : '',
+      brand: source.brand || source.manufacturer || '',
+      manufacturer: source.brand || source.manufacturer || '',
+      prompt: source.prompt || source.description || '',
+      description: source.prompt || source.description || '',
+      modelNumber: source.modelNumber || source.articleNumber || '',
+      articleNumber: source.modelNumber || source.articleNumber || '',
+      category: source.category || 'General',
+      color: source.color || '',
+      finish: source.finish || '',
+      width: source.width ?? '',
+      height: source.height ?? '',
+      depth: source.depth ?? '',
+      thumbnail: cleanThumb,
+      seed_image: cleanThumb,
+      imageFile: null,
+      selected_reference: null,
+      best_reference: null,
+      selected_references: [],
+      approved_views: [],
+      allow_single_view_fallback: false,
+      allow_generated_views: false,
+    };
+    setDraft((prev) => ({ ...prev, ...updated }));
+    updateProductById(safeRecordId, updated);
+  };
 
   const loadPreset = (preset) => {
-    const existing = products.find(p => p.id === preset.id || (p.name && preset.name && p.name.trim().toLowerCase() === preset.name.trim().toLowerCase()));
-    if (existing && selectProduct) {
-      selectProduct(existing.id);
-      return;
-    }
-    const updated = {
-      ...draft,
-      id: preset.id,
-      name: preset.name,
-      prompt: preset.prompt,
-      modelNumber: preset.modelNumber,
-      category: preset.category,
-      width: preset.width,
-      height: preset.height,
-      depth: preset.depth,
-      thumbnail: preset.thumbnail ? (preset.thumbnail.startsWith('data:') ? preset.thumbnail : resolveAssetUrl(preset.thumbnail)) : ''
-    };
-    setDraft(updated);
-    updateActiveProduct(updated);
+    applyCleanInputCopy(preset);
   };
+
+  const copyFromOptions = products.filter(
+    (p) => p && p.id !== activeProduct?.id && (String(p.name || '').trim() || p.thumbnail)
+  );
 
   // Action dispatcher handling all 4 workflows
   const executeSelectedWorkflowNow = async (payload) => {
@@ -210,15 +308,24 @@ export default function InputStage() {
   // Default automated 4-workflow executor
   const handleAutomatedExecution = async () => {
     setInputValidationError(null);
-    const payload = getPayload();
-    if (!payload.thumbnail && !payload.seed_image) {
+    const basePayload = getPayload();
+    if (!basePayload.thumbnail && !basePayload.seed_image) {
       const msg = 'Please upload or select a reference image first (or pick one of the Quick Test Presets).';
       setInputValidationError(msg);
       if (addNotification) addNotification(msg, 'error');
       return;
     }
-    updateActiveProduct(payload);
-    await runAutomatedFourWorkflows(payload);
+    const cleanPayload = {
+      ...basePayload,
+      selected_reference: null,
+      best_reference: null,
+      selected_references: [],
+      approved_views: [],
+      allow_single_view_fallback: false,
+      allow_generated_views: false,
+    };
+    updateActiveProduct(cleanPayload);
+    await runAutomatedFourWorkflows(cleanPayload);
   };
 
   const isScrapingWorkflow = workflowMode === 'img2img_scraped' || workflowMode === 'img23d_scraped';
@@ -299,200 +406,235 @@ export default function InputStage() {
           </div>
         </div>
 
-        {/* The 4 Workflow Selection Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {/* Card A: Image -> Image (Without Scraping) */}
-          <button
-            type="button"
-            onClick={() => {
-              setWorkflowMode('img2img_direct');
-              setPipelineMode('single');
-              updateActiveProduct({ workflowMode: 'img2img_direct' });
-            }}
-            className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
-              workflowMode === 'img2img_direct' && pipelineMode === 'single'
-                ? 'border-teal-500 bg-teal-50/50 dark:bg-teal-950/20 shadow-md ring-2 ring-teal-500/20'
-                : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-teal-400/50'
-            }`}
-          >
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-teal-100 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
-                  Workflow A
-                </span>
-                {workflowMode === 'img2img_direct' && (
-                  <Check className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                )}
-              </div>
-              <div className="flex items-center gap-2 mb-1.5">
-                <div className="p-1.5 rounded-lg bg-teal-100 dark:bg-teal-900/40 text-teal-600 dark:text-teal-300">
-                  <Wand2 className="w-4 h-4" />
-                </div>
-                <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
-                  Image → Image
-                </h3>
-              </div>
-              <span className="inline-block text-[11px] font-semibold text-teal-700 dark:text-teal-300 mb-1.5">
-                ⚡ Without Scraping
+        {/* Conditional Content: Clean 4-Workflow Suite Overview vs Single Workflow Cards */}
+        {pipelineMode === 'automated' ? (
+          <div className="rounded-xl border border-brand-200 dark:border-brand-800/60 bg-brand-50/40 dark:bg-brand-950/20 p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#1C2434] dark:text-white flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-brand-500" />
+                <span>Automated 4-Workflow Suite Active — Sequential Execution &amp; Side-by-Side Comparison</span>
               </span>
-              <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
-                Upload 1 photo. Generate 6 canonical viewpoints (30°, 90°, 150°, 210°, 270°, 330°) directly via Zero123++.
-              </p>
-            </div>
-            <div className="mt-3 pt-2 border-t border-teal-200/50 dark:border-teal-900/40 text-[10px] text-teal-600 dark:text-teal-400 font-semibold flex items-center justify-between">
-              <span>Direct NVS</span>
-              <span>Fast Track →</span>
-            </div>
-          </button>
-
-          {/* Card B: Image -> Image (With Scraping) */}
-          <button
-            type="button"
-            onClick={() => {
-              setWorkflowMode('img2img_scraped');
-              setPipelineMode('single');
-              updateActiveProduct({ workflowMode: 'img2img_scraped' });
-            }}
-            className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
-              workflowMode === 'img2img_scraped' && pipelineMode === 'single'
-                ? 'border-sky-500 bg-sky-50/50 dark:bg-sky-950/20 shadow-md ring-2 ring-sky-500/20'
-                : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-sky-400/50'
-            }`}
-          >
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300">
-                  Workflow B
-                </span>
-                {workflowMode === 'img2img_scraped' && (
-                  <Check className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                )}
-              </div>
-              <div className="flex items-center gap-2 mb-1.5">
-                <div className="p-1.5 rounded-lg bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-300">
-                  <Search className="w-4 h-4" />
-                </div>
-                <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
-                  Image → Image
-                </h3>
-              </div>
-              <span className="inline-block text-[11px] font-semibold text-sky-700 dark:text-sky-300 mb-1.5">
-                🔍 With Web Scraping
+              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-brand-500/15 text-brand-600 dark:text-brand-400">
+                WF1 → WF2 → WF3 → WF4
               </span>
-              <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
-                Discover authentic product photos from web search, then pick scraped images and synthesize viewpoints for multi-angle review.
-              </p>
             </div>
-            <div className="mt-3 pt-2 border-t border-sky-200/50 dark:border-sky-900/40 text-[10px] text-sky-600 dark:text-sky-400 font-semibold flex items-center justify-between">
-              <span>Researched NVS</span>
-              <span>Autonomous →</span>
-            </div>
-          </button>
-
-          {/* Card C: Image -> 3D (Without Scraping) */}
-          <button
-            type="button"
-            onClick={() => {
-              setWorkflowMode('img23d_direct');
-              setPipelineMode('single');
-              updateActiveProduct({ workflowMode: 'img23d_direct' });
-            }}
-            className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
-              workflowMode === 'img23d_direct' && pipelineMode === 'single'
-                ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/20 shadow-md ring-2 ring-amber-500/20'
-                : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-amber-400/50'
-            }`}
-          >
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300">
-                  Workflow C
-                </span>
-                {workflowMode === 'img23d_direct' && (
-                  <Check className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+              <div className="rounded-lg bg-white dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] px-3 py-2">
+                <span className="font-bold text-indigo-600 dark:text-indigo-400">WF1 • Direct NVS</span>
+                <p className="text-[#64748B] dark:text-[#8D9CB8] mt-0.5">Uploaded photo → Zero123++ (6 angles)</p>
               </div>
-              <div className="flex items-center gap-2 mb-1.5">
-                <div className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-300">
-                  <Zap className="w-4 h-4" />
-                </div>
-                <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
-                  Image → 3D
-                </h3>
+              <div className="rounded-lg bg-white dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] px-3 py-2">
+                <span className="font-bold text-amber-600 dark:text-amber-400">WF2 • Researched NVS</span>
+                <p className="text-[#64748B] dark:text-[#8D9CB8] mt-0.5">Web research → Eligible anchor → Zero123++</p>
               </div>
-              <span className="inline-block text-[11px] font-semibold text-amber-700 dark:text-amber-300 mb-1.5">
-                ⚡ Without Scraping
-              </span>
-              <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
-                Accept 1 reference photo and generate GLB directly with Pixal3D. No web scraping delay.
-              </p>
-            </div>
-            <div className="mt-3 pt-2 border-t border-amber-200/50 dark:border-amber-900/40 text-[10px] text-amber-600 dark:text-amber-400 font-semibold flex items-center justify-between">
-              <span>Single-View Pixal3D Mesh</span>
-              <span>Fast Track →</span>
-            </div>
-          </button>
-
-          {/* Card D: Image -> 3D (With Scraping) */}
-          <button
-            type="button"
-            onClick={() => {
-              setWorkflowMode('img23d_scraped');
-              setPipelineMode('single');
-              updateActiveProduct({ workflowMode: 'img23d_scraped' });
-            }}
-            className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
-              workflowMode === 'img23d_scraped' && pipelineMode === 'single'
-                ? 'border-brand-500 bg-brand-50/50 dark:bg-brand-950/20 shadow-md ring-2 ring-brand-500/20'
-                : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-brand-400/50'
-            }`}
-          >
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-brand-100 dark:bg-brand-900/50 text-brand-700 dark:text-brand-300">
-                  Workflow D
-                </span>
-                {workflowMode === 'img23d_scraped' && (
-                  <Check className="w-4 h-4 text-brand-600 dark:text-brand-400" />
-                )}
+              <div className="rounded-lg bg-white dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] px-3 py-2">
+                <span className="font-bold text-blue-600 dark:text-blue-400">WF3 • Direct 3D</span>
+                <p className="text-[#64748B] dark:text-[#8D9CB8] mt-0.5">Uploaded photo → Pixal3D GLB</p>
               </div>
-              <div className="flex items-center gap-2 mb-1.5">
-                <div className="p-1.5 rounded-lg bg-brand-100 dark:bg-brand-900/40 text-brand-600 dark:text-brand-300">
-                  <Box className="w-4 h-4" />
-                </div>
-                <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
-                  Image → 3D
-                </h3>
+              <div className="rounded-lg bg-white dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] px-3 py-2">
+                <span className="font-bold text-emerald-600 dark:text-emerald-400">WF4 • Multi-View 3D</span>
+                <p className="text-[#64748B] dark:text-[#8D9CB8] mt-0.5">Researched real views → Pixal3D-MV GLB</p>
               </div>
-              <span className="inline-block text-[11px] font-semibold text-brand-700 dark:text-brand-300 mb-1.5">
-                🎯 With Web Scraping
-              </span>
-              <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
-                Discover authentic product photos from web search, curate approved views, and reconstruct a 3D GLB mesh via Pixal3D.
-              </p>
             </div>
-            <div className="mt-3 pt-2 border-t border-brand-200/50 dark:border-brand-900/40 text-[10px] text-brand-600 dark:text-brand-400 font-semibold flex items-center justify-between">
-              <span>Curated Single or Multi-View</span>
-              <span>Full Pipeline →</span>
-            </div>
-          </button>
-        </div>
-
-        {/* Selected Workflow Guidance Banner */}
-        <div className="mt-4 p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2 text-[#1C2434] dark:text-white font-medium">
-            <Info className="w-4 h-4 text-brand-500" />
-            <span>
-              {workflowMode === 'img2img_direct' && "Mode: Upload 1 product reference image below, then click 'Synthesize Novel Views'. Zero123++ will generate 6 canonical angles directly."}
-              {workflowMode === 'img2img_scraped' && "Mode: Enter product query below, click 'Start Research'. Pipeline will scrape authentic web references and offer view synthesis in Stage 2."}
-              {workflowMode === 'img23d_direct' && "Mode: Fast-track 3D! Upload 1 product reference image below and click 'Generate 3D Directly'. Skips web research and reconstructs GLB via Pixal3D."}
-              {workflowMode === 'img23d_scraped' && "Mode: Full Research-to-3D! Enter product details, research references from web, curate single or multi-view photos, and reconstruct a GLB mesh."}
-            </span>
           </div>
-          <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 whitespace-nowrap ml-3">
-            {isScrapingWorkflow ? 'Requires Web Research' : 'Direct Execution'}
-          </span>
-        </div>
+        ) : (
+          <>
+            {/* The 4 Single-Workflow Selection Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              {/* Card A: Image -> Image (Without Scraping) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkflowMode('img2img_direct');
+                  setPipelineMode('single');
+                  updateActiveProduct({ workflowMode: 'img2img_direct', pipelineMode: 'single' });
+                }}
+                className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
+                  workflowMode === 'img2img_direct'
+                    ? 'border-teal-500 bg-teal-50/50 dark:bg-teal-950/20 shadow-md ring-2 ring-teal-500/20'
+                    : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-teal-400/50'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-teal-100 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
+                      Workflow A
+                    </span>
+                    {workflowMode === 'img2img_direct' && (
+                      <Check className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <div className="p-1.5 rounded-lg bg-teal-100 dark:bg-teal-900/40 text-teal-600 dark:text-teal-300">
+                      <Wand2 className="w-4 h-4" />
+                    </div>
+                    <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
+                      Image → Image
+                    </h3>
+                  </div>
+                  <span className="inline-block text-[11px] font-semibold text-teal-700 dark:text-teal-300 mb-1.5">
+                    ⚡ Without Scraping
+                  </span>
+                  <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
+                    Upload 1 photo. Generate 6 canonical viewpoints (30°, 90°, 150°, 210°, 270°, 330°) directly via Zero123++.
+                  </p>
+                </div>
+                <div className="mt-3 pt-2 border-t border-teal-200/50 dark:border-teal-900/40 text-[10px] text-teal-600 dark:text-teal-400 font-semibold flex items-center justify-between">
+                  <span>Direct NVS</span>
+                  <span>Fast Track →</span>
+                </div>
+              </button>
+
+              {/* Card B: Image -> Image (With Scraping) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkflowMode('img2img_scraped');
+                  setPipelineMode('single');
+                  updateActiveProduct({ workflowMode: 'img2img_scraped', pipelineMode: 'single' });
+                }}
+                className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
+                  workflowMode === 'img2img_scraped'
+                    ? 'border-sky-500 bg-sky-50/50 dark:bg-sky-950/20 shadow-md ring-2 ring-sky-500/20'
+                    : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-sky-400/50'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300">
+                      Workflow B
+                    </span>
+                    {workflowMode === 'img2img_scraped' && (
+                      <Check className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <div className="p-1.5 rounded-lg bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-300">
+                      <Search className="w-4 h-4" />
+                    </div>
+                    <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
+                      Image → Image
+                    </h3>
+                  </div>
+                  <span className="inline-block text-[11px] font-semibold text-sky-700 dark:text-sky-300 mb-1.5">
+                    🔍 With Web Scraping
+                  </span>
+                  <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
+                    Discover authentic product photos from web search, then pick scraped images and synthesize viewpoints for multi-angle review.
+                  </p>
+                </div>
+                <div className="mt-3 pt-2 border-t border-sky-200/50 dark:border-sky-900/40 text-[10px] text-sky-600 dark:text-sky-400 font-semibold flex items-center justify-between">
+                  <span>Researched NVS</span>
+                  <span>Autonomous →</span>
+                </div>
+              </button>
+
+              {/* Card C: Image -> 3D (Without Scraping) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkflowMode('img23d_direct');
+                  setPipelineMode('single');
+                  updateActiveProduct({ workflowMode: 'img23d_direct', pipelineMode: 'single' });
+                }}
+                className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
+                  workflowMode === 'img23d_direct'
+                    ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/20 shadow-md ring-2 ring-amber-500/20'
+                    : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-amber-400/50'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300">
+                      Workflow C
+                    </span>
+                    {workflowMode === 'img23d_direct' && (
+                      <Check className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <div className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-300">
+                      <Zap className="w-4 h-4" />
+                    </div>
+                    <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
+                      Image → 3D
+                    </h3>
+                  </div>
+                  <span className="inline-block text-[11px] font-semibold text-amber-700 dark:text-amber-300 mb-1.5">
+                    ⚡ Without Scraping
+                  </span>
+                  <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
+                    Accept 1 reference photo and generate GLB directly with Pixal3D. No web scraping delay.
+                  </p>
+                </div>
+                <div className="mt-3 pt-2 border-t border-amber-200/50 dark:border-amber-900/40 text-[10px] text-amber-600 dark:text-amber-400 font-semibold flex items-center justify-between">
+                  <span>Single-View Pixal3D Mesh</span>
+                  <span>Fast Track →</span>
+                </div>
+              </button>
+
+              {/* Card D: Image -> 3D (With Scraping) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkflowMode('img23d_scraped');
+                  setPipelineMode('single');
+                  updateActiveProduct({ workflowMode: 'img23d_scraped', pipelineMode: 'single' });
+                }}
+                className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
+                  workflowMode === 'img23d_scraped'
+                    ? 'border-brand-500 bg-brand-50/50 dark:bg-brand-950/20 shadow-md ring-2 ring-brand-500/20'
+                    : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-brand-400/50'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-brand-100 dark:bg-brand-900/50 text-brand-700 dark:text-brand-300">
+                      Workflow D
+                    </span>
+                    {workflowMode === 'img23d_scraped' && (
+                      <Check className="w-4 h-4 text-brand-600 dark:text-brand-400" />
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <div className="p-1.5 rounded-lg bg-brand-100 dark:bg-brand-900/40 text-brand-600 dark:text-brand-300">
+                      <Box className="w-4 h-4" />
+                    </div>
+                    <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
+                      Image → 3D
+                    </h3>
+                  </div>
+                  <span className="inline-block text-[11px] font-semibold text-brand-700 dark:text-brand-300 mb-1.5">
+                    🎯 With Web Scraping
+                  </span>
+                  <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
+                    Discover authentic product photos from web search, curate approved views, and reconstruct a 3D GLB mesh via Pixal3D.
+                  </p>
+                </div>
+                <div className="mt-3 pt-2 border-t border-brand-200/50 dark:border-brand-900/40 text-[10px] text-brand-600 dark:text-brand-400 font-semibold flex items-center justify-between">
+                  <span>Curated Single or Multi-View</span>
+                  <span>Full Pipeline →</span>
+                </div>
+              </button>
+            </div>
+
+            {/* Selected Workflow Guidance Banner */}
+            <div className="mt-4 p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2 text-[#1C2434] dark:text-white font-medium">
+                <Info className="w-4 h-4 text-brand-500" />
+                <span>
+                  {workflowMode === 'img2img_direct' && "Mode: Upload 1 product reference image below, then click 'Synthesize Novel Views'. Zero123++ will generate 6 canonical angles directly."}
+                  {workflowMode === 'img2img_scraped' && "Mode: Enter product query below, click 'Start Research'. Pipeline will scrape authentic web references and offer view synthesis in Stage 2."}
+                  {workflowMode === 'img23d_direct' && "Mode: Fast-track 3D! Upload 1 product reference image below and click 'Generate 3D Directly'. Skips web research and reconstructs GLB via Pixal3D."}
+                  {workflowMode === 'img23d_scraped' && "Mode: Full Research-to-3D! Enter product details, research references from web, curate single or multi-view photos, and reconstruct a GLB mesh."}
+                </span>
+              </div>
+              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 whitespace-nowrap ml-3">
+                {isScrapingWorkflow ? 'Requires Web Research' : 'Direct Execution'}
+              </span>
+            </div>
+          </>
+        )}
 
         {/* Quick Sample Presets & Isolated Pipeline Test Bar */}
         <div className="mt-3 pt-3 border-t border-[#E2E8F0] dark:border-[#1E2C52] flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -505,6 +647,7 @@ export default function InputStage() {
               onClick={() => loadPreset({
                 id: 'REM-CEN-C-852',
                 name: 'Remi Medico Centrifuge Machine',
+                brand: 'Remi',
                 prompt: 'Remi Medico Centrifuge Machine C-852 laboratory',
                 modelNumber: 'C-852',
                 category: 'Laboratory Equipment',
@@ -520,6 +663,7 @@ export default function InputStage() {
               onClick={() => loadPreset({
                 id: 'PBI12MQ',
                 name: 'Ceasefire ABC Stored Pressure Fire Extinguisher',
+                brand: 'Ceasefire',
                 prompt: 'Ceasefire ABC powder fire extinguisher red cylinder',
                 modelNumber: 'PBI12MQ',
                 category: 'Industrial Equipment',
@@ -535,6 +679,7 @@ export default function InputStage() {
               onClick={() => loadPreset({
                 id: 'LS800HD',
                 name: 'ViewSonic LS800HD Laser Projector',
+                brand: 'ViewSonic',
                 prompt: 'ViewSonic LS800HD Laser Projector white chassis',
                 modelNumber: 'LS800HD',
                 category: 'Consumer Electronics',
@@ -546,6 +691,35 @@ export default function InputStage() {
               📽️ Laser Projector
             </button>
           </div>
+
+          {copyFromOptions.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] font-bold text-[#64748B] dark:text-[#8D9CB8] whitespace-nowrap">
+                Copy Inputs From:
+              </label>
+              <select
+                value=""
+                data-testid="copy-inputs-select"
+                onChange={(e) => {
+                  const chosen = copyFromOptions.find((p) => p.id === e.target.value);
+                  if (chosen) {
+                    applyCleanInputCopy(chosen);
+                    if (addNotification) {
+                      addNotification(`Copied inputs from "${chosen.name || chosen.id}" safely without altering the original product.`, 'success');
+                    }
+                  }
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-xs bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] text-[#1C2434] dark:text-white max-w-[220px]"
+              >
+                <option value="">Select existing product...</option>
+                {copyFromOptions.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name || p.id} ({p.modelNumber || p.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <button
             type="button"
@@ -593,16 +767,22 @@ export default function InputStage() {
         <div className="mb-6 flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-[#1C2434] dark:text-white">
-              {isScrapingWorkflow ? 'Product Research Specification' : 'Direct Reference Image & Metadata'}
+              {pipelineMode === 'automated'
+                ? '4-Workflow Demo Product Input & Reference'
+                : isScrapingWorkflow
+                ? 'Product Research Specification'
+                : 'Direct Reference Image & Metadata'}
             </h2>
             <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] mt-0.5">
-              {isScrapingWorkflow 
+              {pipelineMode === 'automated'
+                ? 'Provide your reference photo (for WF1 & WF3) and product details/SKU (for WF2 & WF4 web discovery).'
+                : isScrapingWorkflow
                 ? 'Provide search prompt or SKU so the autonomous agent can retrieve genuine product references.'
                 : 'Upload your reference image. Metadata fields below are optional for direct execution.'}
             </p>
           </div>
 
-          {!isScrapingWorkflow && (
+          {pipelineMode !== 'automated' && !isScrapingWorkflow && (
             <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
               ⚡ Web Scraping Bypassed
             </span>
@@ -704,17 +884,22 @@ export default function InputStage() {
             />
           </div>
 
-          {/* Product ID & Product Name */}
+          {/* Product SKU / Record ID & Display Title */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-[#1C2434] dark:text-white mb-1.5">
-                Product ID / SKU
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold text-[#1C2434] dark:text-white">
+                  Product SKU / Code
+                </label>
+                <span className="text-[10px] font-mono text-[#64748B] dark:text-[#8D9CB8]" title="Immutable internal database record ID">
+                  ID: {activeProduct?.id || draft.id}
+                </span>
+              </div>
               <input
                 type="text"
-                value={draft.id}
-                onChange={(e) => handleChange('id', e.target.value)}
-                onBlur={() => handleBlur('id')}
+                value={draft.sku}
+                onChange={(e) => handleChange('sku', e.target.value)}
+                onBlur={() => handleBlur('sku')}
                 placeholder="e.g. REM-CEN-C-852"
                 className="w-full px-4 py-2.5 text-xs bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl text-[#1C2434] dark:text-white placeholder-[#94A3B8] dark:placeholder-[#62718E] focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
               />
@@ -762,6 +947,7 @@ export default function InputStage() {
                 className="w-full px-4 py-2.5 text-xs bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl text-[#1C2434] dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
               >
                 <option value="General">General Product</option>
+                <option value="Office Electronics / Printers & Scanners">Office Electronics / Printers &amp; Scanners</option>
                 <option value="Laboratory Equipment">Laboratory Equipment</option>
                 <option value="Industrial Equipment">Industrial Equipment</option>
                 <option value="Sanitary Ware">Sanitary Ware</option>

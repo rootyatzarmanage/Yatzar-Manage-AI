@@ -961,6 +961,15 @@ class CandidateAnalyzerService:
             if is_specific_catalog_id:
                 return ProductMatch.EXACT_ID_MATCH, 0.92, f"Exact article/model number '{matched_id_str}' confirmed in candidate text", evidence_sources, match_reasons
             elif has_product_name:
+                cand_dino = self._extract_finite_similarity(candidate)
+                if cand_dino is not None and cand_dino < 0.40 and not has_brand and not is_official_domain:
+                    return (
+                        ProductMatch.UNCERTAIN,
+                        0.45,
+                        f"Short model token '{matched_id_str}' collided across products and failed visual seed check (DINOv2 sim={cand_dino:.3f})",
+                        evidence_sources,
+                        match_reasons + ["low_dino_collision_guard"],
+                    )
                 return ProductMatch.TARGET_PRODUCT, 0.85, f"Model token '{matched_id_str}' corroborated with product name tokens", evidence_sources, match_reasons
             else:
                 return ProductMatch.UNCERTAIN, 0.55, f"Model token '{matched_id_str}' found but lacks brand/title corroboration (POTENTIAL_COLLISION)", evidence_sources, match_reasons

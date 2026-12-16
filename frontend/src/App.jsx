@@ -104,7 +104,7 @@ function MainContent() {
 
         {/* Scrollable Stage Viewport */}
         <main className="flex-1 overflow-y-auto bg-[#F8FAFC] dark:bg-[#0B1120] pb-12 transition-colors">
-          <StageErrorBoundary key={currentStage}>
+          <StageErrorBoundary key={`${activeProduct?.id || 'prod'}-${currentStage}`}>
             {renderStage()}
           </StageErrorBoundary>
         </main>

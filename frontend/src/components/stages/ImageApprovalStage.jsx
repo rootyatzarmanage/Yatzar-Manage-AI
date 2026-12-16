@@ -10,6 +10,9 @@ import { getReconstructionEligibility } from '../../utils/selectionState';
 import { prepareReferenceImage, cropReferenceImage } from '../../services/api';
 import { resolveAssetUrl } from '../../utils/urlUtils';
 import ManualCropModal from './ManualCropModal';
+import ExecutionTimerBadge from '../common/ExecutionTimerBadge';
+import ResearchResultsModal from '../research/ResearchResultsModal';
+import CleanupComparisonModal from '../common/CleanupComparisonModal';
 import {
   CheckCircle,
   Sparkles,
@@ -30,15 +33,19 @@ import {
   Wand2,
   Loader2,
   Lock,
+  Search,
   SlidersHorizontal,
+  Scissors,
 } from 'lucide-react';
 
 export default function ImageApprovalStage() {
   const { 
     activeProduct, 
+    activeResearchJob,
     updateActiveProduct, 
     setCurrentStage,
     workflowMode,
+    setWorkflowMode,
     isGeneratingViews,
     synthesizeProductViews,
     addNotification
@@ -144,6 +151,99 @@ export default function ImageApprovalStage() {
   const [showSynthesisOptions, setShowSynthesisOptions] = useState(false);
   const [syntheticOptInConfirmed, setSyntheticOptInConfirmed] = useState(false);
   const [stageError, setStageError] = useState(null);
+  const [synthJob, setSynthJob] = useState(null);
+  const [showResearchModal, setShowResearchModal] = useState(false);
+  const [showCleanupModal, setShowCleanupModal] = useState(false);
+  const [multiGenIdsByProduct, setMultiGenIdsByProduct] = useState({});
+
+  const prodKey = activeProduct?.id || '__default__';
+  const storedGenIds = React.useMemo(() => {
+    const sel = activeProduct?.selected_references || [];
+    return sel.filter((item) => item?.is_generated && item?.id).map((item) => item.id);
+  }, [activeProduct?.selected_references]);
+  const selectedGenMvIds = multiGenIdsByProduct[prodKey] ?? storedGenIds;
+
+  const toggleGeneratedMultiView = (viewObj) => {
+    if (!viewObj?.id || String(viewObj.quality_gate_status || '').toUpperCase() === 'REJECTED') return;
+    setMultiGenIdsByProduct((prev) => {
+      const current = prev[prodKey] ?? storedGenIds;
+      const exists = current.includes(viewObj.id);
+      let next;
+      if (exists) {
+        next = current.filter((id) => id !== viewObj.id);
+      } else if (current.length >= 4) {
+        next = [...current.slice(1), viewObj.id];
+      } else {
+        next = [...current, viewObj.id];
+      }
+      return { ...prev, [prodKey]: next };
+    });
+  };
+
+  const handleAutoPickGeneratedMv = () => {
+    const usable = generatedViewCandidates.filter(
+      (v) => v?.id && String(v.quality_gate_status || '').toUpperCase() !== 'REJECTED'
+    );
+    const preferredOrder = [0, 1, 2, 4, 3, 5];
+    const picked = [];
+    for (const idx of preferredOrder) {
+      if (usable[idx] && picked.length < 4) picked.push(usable[idx].id);
+    }
+    for (const v of usable) {
+      if (!picked.includes(v.id) && picked.length < 4) picked.push(v.id);
+    }
+    setMultiGenIdsByProduct((prev) => ({ ...prev, [prodKey]: picked }));
+  };
+
+  const selectedGenMvViews = React.useMemo(() => {
+    const byId = new Map(generatedViewCandidates.map((v) => [v.id, v]));
+    return selectedGenMvIds
+      .map((id) => byId.get(id))
+      .filter(Boolean)
+      .map((v) => ({ ...v, synthetic_opt_in_confirmed: true }));
+  }, [generatedViewCandidates, selectedGenMvIds]);
+
+  const generatedMvReadiness = React.useMemo(() => {
+    if (selectedGenMvViews.length === 0) return null;
+    return validateMultiViewSet(selectedGenMvViews, { allowGeneratedViews: true });
+  }, [selectedGenMvViews]);
+
+  const handleProceedGeneratedMultiView3D = () => {
+    if (!generatedMvReadiness?.ready || selectedGenMvViews.length < 2) {
+      const msg = generatedMvReadiness?.summary_message || 'Select at least 2 non-rejected generated viewpoints for Multi-View 3D.';
+      setStageError(msg);
+      addNotification(msg, 'error');
+      return;
+    }
+    const ordered = generatedMvReadiness.ordered_views.map((v) => ({
+      ...v,
+      synthetic_opt_in_confirmed: true,
+    }));
+    const primary = ordered[0];
+    setWorkflowMode('multiview_explicit');
+    updateActiveProduct({
+      currentStage: 3,
+      workflowMode: 'multiview_explicit',
+      selected_reference: primary,
+      selected_references: ordered,
+      approved_views: ordered,
+      best_reference: primary,
+      allow_generated_views: true,
+      is_manual_selection: true,
+      modelUrl: null,
+      model_3d: null,
+      modelPath: null,
+      model_reference_url: null,
+      meshStats: null,
+      reconstructionDuration: null,
+      reconstruction_duration_sec: null,
+      validationResult: null,
+      renderedViews: null,
+      renderedDimensions: null,
+      referenceSheetGeneratedAt: null,
+    });
+    setCurrentStage(3);
+  };
 
   // Manual crop and automated preparation state
   const [showCropModal, setShowCropModal] = useState(false);
@@ -350,6 +450,8 @@ export default function ImageApprovalStage() {
       selected_reference: selectedCandidate,
       seed: cleanSeed,
       profile_id: zero123ProfileId || ZERO123_DEFAULT_PROFILE,
+      onJobSubmitted: (jobObj) => setSynthJob(jobObj),
+      onProgress: (jobObj) => setSynthJob(jobObj),
     });
   };
 
@@ -472,6 +574,16 @@ export default function ImageApprovalStage() {
           </div>
 
           <div className="flex items-center gap-2">
+            {(candidatePool.length > 0 || (activeProduct?.rejectedImages?.length || 0) > 0 || activeResearchJob) && (
+              <button
+                type="button"
+                onClick={() => setShowResearchModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-xs font-semibold border border-amber-200 dark:border-amber-800 cursor-pointer transition-colors"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>View Research Results</span>
+              </button>
+            )}
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 text-xs font-semibold border border-purple-200 dark:border-purple-800">
               <Cpu className="w-3.5 h-3.5" /> Zero123++ (CUDA Ready)
             </span>
@@ -553,7 +665,18 @@ export default function ImageApprovalStage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {(activeProduct?.generatedViewsCleanupPreview || (activeProduct?.generatedViews?.length || 0) > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCleanupModal(true)}
+                        className="px-2.5 py-2 text-[11px] font-semibold rounded-xl border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 cursor-pointer flex items-center gap-1"
+                        title="Inspect finalized input & Before/After text/fragment cleanup"
+                      >
+                        <Scissors className="w-3.5 h-3.5" />
+                        <span>Before / After Cleanup</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setShowSynthesisOptions((prev) => !prev)}
@@ -583,6 +706,13 @@ export default function ImageApprovalStage() {
                     </button>
                   </div>
                 </div>
+
+                {(isGeneratingViews || synthJob) && (
+                  <ExecutionTimerBadge
+                    job={synthJob}
+                    statusOverride={isGeneratingViews ? (synthJob?.status || 'RUNNING') : synthJob?.status}
+                  />
+                )}
 
                 {showSynthesisOptions && (
                   <div className="pt-2 border-t border-purple-200/70 dark:border-purple-800/50 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
@@ -806,9 +936,21 @@ export default function ImageApprovalStage() {
             </p>
           </div>
 
-          <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-            [AI GENERATED VIEW]
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {generatedViewCandidates.length >= 2 && (
+              <button
+                type="button"
+                data-testid="auto-pick-gen-mv-btn"
+                onClick={handleAutoPickGeneratedMv}
+                className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 cursor-pointer transition-colors"
+              >
+                Auto-Pick 4 Views for MV 3D
+              </button>
+            )}
+            <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+              [AI GENERATED VIEW]
+            </span>
+          </div>
         </div>
 
         {/* Warning Banner Required by Spec */}
@@ -843,16 +985,22 @@ export default function ImageApprovalStage() {
             </button>
           </div>
         ) : (
+          <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5 pt-2">
             {generatedViewCandidates.map((view, idx) => {
               const isSelected = selectedCandidate?.url === view.url || selectedCandidate?.id === view.id;
+              const mvOrderIdx = selectedGenMvIds.indexOf(view.id);
+              const isSelectedMv = mvOrderIdx !== -1;
               const qGate = String(view.quality_gate_status || '').toUpperCase();
+              const isGateRejected = qGate === 'REJECTED';
               return (
                 <div
                   key={view.id || idx}
                   onClick={() => handleSelectCandidate(view)}
                   className={`group relative rounded-xl border p-2.5 flex flex-col justify-between cursor-pointer transition-all duration-200 select-none ${
-                    isSelected
+                    isSelectedMv
+                      ? 'border-emerald-500 bg-emerald-50/30 dark:bg-emerald-950/25 ring-2 ring-emerald-500 shadow-md'
+                      : isSelected
                       ? 'border-purple-500 bg-purple-50/40 dark:bg-purple-950/30 ring-2 ring-purple-500 shadow-md'
                       : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-white dark:bg-[#0F1832]/60 hover:border-purple-400'
                   }`}
@@ -865,6 +1013,24 @@ export default function ImageApprovalStage() {
                         className="w-full h-full object-contain p-1 group-hover:scale-105 transition-transform duration-200"
                         loading="lazy"
                       />
+                      {!isGateRejected && (
+                        <button
+                          type="button"
+                          data-testid={`toggle-gen-mv-${idx}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleGeneratedMultiView(view);
+                          }}
+                          className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold shadow-xs cursor-pointer transition-colors ${
+                            isSelectedMv
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-black/70 text-slate-200 hover:bg-emerald-600 hover:text-white'
+                          }`}
+                          title="Include this generated view in Multi-View Pixal3D (max 4)"
+                        >
+                          {isSelectedMv ? `MV #${mvOrderIdx + 1}` : '+ MV'}
+                        </button>
+                      )}
                       <div className="absolute top-1.5 left-1.5 flex flex-col gap-1">
                         <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-600 text-white shadow-xs">
                           {view.intended_viewpoint || view.angle || `View ${idx + 1}`}
@@ -894,7 +1060,7 @@ export default function ImageApprovalStage() {
                     </p>
                   </div>
 
-                  <div className="pt-2 mt-2 border-t border-[#E2E8F0] dark:border-[#1E2C52] flex items-center justify-between">
+                  <div className="pt-2 mt-2 border-t border-[#E2E8F0] dark:border-[#1E2C52] flex items-center justify-between gap-1">
                     <span className="text-[9px] font-mono text-[#64748B] dark:text-[#8D9CB8]">
                       {view.azimuth !== undefined ? `${view.azimuth}°` : `#${idx + 1}`}
                     </span>
@@ -917,6 +1083,40 @@ export default function ImageApprovalStage() {
               );
             })}
           </div>
+          {selectedGenMvViews.length > 0 && (
+            <div className="mt-3 p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs">
+                <span className="font-bold text-emerald-800 dark:text-emerald-300 block">
+                  {selectedGenMvViews.length} / 4 Generated Views Queued for Multi-View 3D (Pixal3D-MV)
+                </span>
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                  {generatedMvReadiness?.ready
+                    ? generatedMvReadiness.summary_message
+                    : 'Select at least 2 non-rejected viewpoints using "+ MV" pills to enable Multi-View 3D.'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMultiGenIdsByProduct((prev) => ({ ...prev, [prodKey]: [] }))}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  data-testid="use-gen-views-mv-btn"
+                  disabled={!generatedMvReadiness?.ready}
+                  onClick={handleProceedGeneratedMultiView3D}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>Use Selected ({selectedGenMvViews.length}) in Multi-View 3D</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+          </>
         )}
       </div>
 
@@ -1121,6 +1321,39 @@ export default function ImageApprovalStage() {
           )}
         </div>
       )}
+      <ResearchResultsModal
+        isOpen={showResearchModal}
+        onClose={() => setShowResearchModal(false)}
+        title="Product Research Results & Reference Selection"
+        workflowLabel={workflowMode === 'img2img_scraped' ? 'WORKFLOW 2 • ZERO123++' : 'STAGE 2 • RESEARCH'}
+        productId={activeProduct?.id}
+        productName={activeProduct?.name}
+        jobId={activeResearchJob?.job_id || activeProduct?.id}
+        isJobRunning={Boolean(activeResearchJob && ['QUEUED', 'RUNNING'].includes(String(activeResearchJob.status || '').toUpperCase()))}
+        passedReferences={selectedCandidate ? [selectedCandidate] : []}
+        storedData={{
+          verified: activeProduct?.verifiedImages?.length ? activeProduct.verifiedImages : (activeProduct?.scrapedImages || []),
+          uncertain: activeProduct?.uncertainImages || [],
+          rejected: activeProduct?.rejectedImages || [],
+          duplicates: activeProduct?.duplicateImages || [],
+          rawDiscoveries: activeProduct?.rawDiscoveries || [],
+          queryLog: activeProduct?.queryLog || [],
+          sources: activeProduct?.sources || [],
+          validationStatusInfo: activeProduct?.validationStatusInfo || null,
+          researchSummary: activeProduct?.researchSummary || null,
+          durationSec: activeProduct?.research_duration_sec || null,
+        }}
+      />
+
+      <CleanupComparisonModal
+        isOpen={showCleanupModal}
+        onClose={() => setShowCleanupModal(false)}
+        title="Zero123++ Input Cleanup & Finalized Reference"
+        workflowLabel="IMAGE SYNTHESIS"
+        productName={activeProduct?.name || ''}
+        finalizedReferences={selectedCandidate ? [selectedCandidate] : []}
+        cleanupComparisons={[activeProduct?.generatedViewsCleanupPreview].filter(Boolean)}
+      />
     </div>
   );
 }

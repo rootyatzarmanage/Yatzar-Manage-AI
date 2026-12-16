@@ -17,7 +17,7 @@ import hashlib
 import logging
 from enum import Enum
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple, Union
+from typing import Dict, Any, List, Optional, Tuple, Union
 
 import numpy as np
 import cv2
@@ -75,6 +75,324 @@ class PreparationResult(BaseModel):
     
     explanation: str = Field("", description="Diagnostic details on preparation and mask quality")
     metrics: Dict[str, Any] = Field(default_factory=dict, description="Detailed geometric and mask metrics")
+
+
+def _cluster_horizontal_text_rows(
+    small_comps: List[Dict[str, Any]],
+    img_h: int,
+) -> set:
+    """Identifies component labels that align along horizontal word/caption bands."""
+    if len(small_comps) < 2:
+        return set()
+
+    y_tol = max(10.0, img_h * 0.032)
+    sorted_comps = sorted(small_comps, key=lambda c: c["cy"])
+    rows: List[List[Dict[str, Any]]] = []
+    for comp in sorted_comps:
+        placed = False
+        for row in rows:
+            mean_cy = sum(item["cy"] for item in row) / len(row)
+            if abs(comp["cy"] - mean_cy) <= y_tol:
+                row.append(comp)
+                placed = True
+                break
+        if not placed:
+            rows.append([comp])
+
+    text_row_labels = set()
+    for row in rows:
+        if len(row) < 2:
+            continue
+        row_x0 = min(item["x"] for item in row)
+        row_x1 = max(item["x"] + item["w"] for item in row)
+        row_h = max(1, max(item["h"] for item in row))
+        span_w = row_x1 - row_x0
+        heights = [item["h"] for item in row]
+        uniform_height = max(heights) <= max(16, min(heights) * 3.2)
+        avg_glyph_aspect = sum(item["w"] / max(1, item["h"]) for item in row) / len(row)
+        if (len(row) >= 3 and span_w >= row_h * 2.0 and uniform_height) or (
+            len(row) >= 2 and avg_glyph_aspect <= 2.4 and span_w >= row_h * 1.6 and uniform_height
+        ):
+            for item in row:
+                text_row_labels.add(item["label"])
+    return text_row_labels
+
+
+def sanitize_foreground_rgba_artifacts(
+    pil_rgba: Image.Image,
+) -> Tuple[Image.Image, Dict[str, Any]]:
+    """
+    Detects and removes detached overlay words, glyph rows, corner watermarks,
+    thin rule/dimension lines, and stray disconnected fragments from an RGBA
+    foreground cutout while preserving the primary product body and any printed
+    physical labels attached to it.
+    """
+    rgba = pil_rgba.convert("RGBA") if pil_rgba.mode != "RGBA" else pil_rgba.copy()
+    arr = np.array(rgba, dtype=np.uint8)
+    alpha = arr[:, :, 3]
+    h, w = alpha.shape
+    total_pixels = max(1, h * w)
+
+    # Use alpha > 96 to prevent faint background shadows from bridging text to the object.
+    binary_mask = (alpha > 96).astype(np.uint8)
+    num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(binary_mask, connectivity=8)
+
+    if num_labels <= 2:
+        return rgba, {
+            "status": ExternalAnnotationStatus.CLEAN.value,
+            "removed_count": 0,
+            "removed_fragments": 0,
+            "removed_word_components": 0,
+            "removed_area_ratio": 0.0,
+            "flagged_for_review": False,
+            "notes": "Product foreground clean.",
+        }
+
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    largest_rel_idx = int(np.argmax(areas))
+    largest_label = 1 + largest_rel_idx
+    main_area = int(stats[largest_label, cv2.CC_STAT_AREA])
+
+    main_mask = (labels == largest_label).astype(np.uint8)
+    prox_k = max(5, int(round(min(h, w) * 0.025)) | 1)
+    prox_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (prox_k, prox_k))
+    main_proximity_mask = cv2.dilate(main_mask, prox_kernel, iterations=1) > 0
+
+    gray_arr = np.asarray(rgba.convert("L"), dtype=np.uint8)
+    margin_x = w * 0.10
+    margin_y = h * 0.10
+
+    candidates: List[Dict[str, Any]] = []
+    small_glyph_candidates: List[Dict[str, Any]] = []
+    for lbl in range(1, num_labels):
+        if lbl == largest_label:
+            continue
+        comp_area = int(stats[lbl, cv2.CC_STAT_AREA])
+        comp_ratio = comp_area / float(total_pixels)
+        rel_main_ratio = comp_area / float(max(1, main_area))
+        bx = int(stats[lbl, cv2.CC_STAT_LEFT])
+        by = int(stats[lbl, cv2.CC_STAT_TOP])
+        bw = int(stats[lbl, cv2.CC_STAT_WIDTH])
+        bh = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+        cx, cy = float(centroids[lbl][0]), float(centroids[lbl][1])
+        bbox_area = max(1, bw * bh)
+        solidity_proxy = comp_area / float(bbox_area)
+        aspect = bw / float(max(1, bh))
+        touches_proximity = bool(np.any(main_proximity_mask & (labels == lbl)))
+
+        info = {
+            "label": lbl,
+            "area": comp_area,
+            "area_ratio": comp_ratio,
+            "rel_main_ratio": rel_main_ratio,
+            "x": bx,
+            "y": by,
+            "w": bw,
+            "h": bh,
+            "cx": cx,
+            "cy": cy,
+            "solidity_proxy": solidity_proxy,
+            "aspect": aspect,
+            "touches_proximity": touches_proximity,
+        }
+        candidates.append(info)
+        if comp_ratio < 0.015 and bh <= h * 0.14 and bw <= w * 0.45:
+            small_glyph_candidates.append(info)
+
+    text_row_labels = _cluster_horizontal_text_rows(small_glyph_candidates, h)
+
+    remove_mask = np.zeros((h, w), dtype=bool)
+    removed_fragments = 0
+    removed_word_components = 0
+    flagged_for_review = False
+
+    for comp in candidates:
+        lbl = comp["label"]
+        comp_mask = labels == lbl
+        comp_ratio = comp["area_ratio"]
+        rel_main = comp["rel_main_ratio"]
+        cx, cy = comp["cx"], comp["cy"]
+        bx, by, bw, bh = comp["x"], comp["y"], comp["w"], comp["h"]
+        aspect = comp["aspect"]
+        solidity = comp["solidity_proxy"]
+
+        is_in_margin = (cx < margin_x or cx > w - margin_x or cy < margin_y or cy > h - margin_y)
+        is_tiny_speck = comp_ratio < 0.0012 or comp["area"] < 48
+        is_detached_fragment = (not comp["touches_proximity"]) and (comp_ratio < 0.008 and rel_main < 0.03)
+        is_text_row_glyph = lbl in text_row_labels
+        is_thin_ruler_or_line = (
+            (aspect >= 5.5 or aspect <= 0.18)
+            and comp_ratio < 0.025
+            and (not comp["touches_proximity"] or bh <= max(8, int(h * 0.025)) or bw <= max(8, int(w * 0.025)))
+        )
+
+        is_isolated_word_block = False
+        if (
+            not comp["touches_proximity"]
+            and comp_ratio < 0.025
+            and rel_main < 0.08
+            and bh <= h * 0.18
+        ):
+            patch_gray = gray_arr[by : by + bh, bx : bx + bw]
+            patch_mask = comp_mask[by : by + bh, bx : bx + bw]
+            if patch_gray.size > 0 and bw >= 12 and bh >= 8:
+                edges = cv2.Canny(patch_gray, 80, 180)
+                edge_density = float(np.mean(edges[patch_mask] > 0)) if np.any(patch_mask) else 0.0
+                if (aspect >= 2.2 and solidity < 0.72 and edge_density > 0.12) or (edge_density > 0.22 and comp_ratio < 0.012):
+                    is_isolated_word_block = True
+
+        should_remove = False
+        if is_tiny_speck or is_text_row_glyph or is_thin_ruler_or_line or is_isolated_word_block or is_detached_fragment:
+            should_remove = True
+        elif is_in_margin and comp_ratio < 0.020 and rel_main < 0.08:
+            should_remove = True
+
+        if should_remove:
+            remove_mask |= comp_mask
+            if is_text_row_glyph or is_isolated_word_block or is_thin_ruler_or_line:
+                removed_word_components += 1
+            else:
+                removed_fragments += 1
+        elif comp_ratio >= 0.03:
+            flagged_for_review = True
+
+    total_removed = removed_fragments + removed_word_components
+    removed_area_ratio = 0.0
+
+    if total_removed > 0:
+        keep_core = (alpha > 24) & (~remove_mask)
+        dilated_rm = cv2.dilate(remove_mask.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2) > 0
+        final_clear = remove_mask | (dilated_rm & (~keep_core))
+        removed_area_ratio = float(np.count_nonzero(final_clear & (alpha > 24))) / float(total_pixels)
+        arr[final_clear, 0] = 255
+        arr[final_clear, 1] = 255
+        arr[final_clear, 2] = 255
+        arr[final_clear, 3] = 0
+
+    cleaned_rgba = Image.fromarray(arr, mode="RGBA")
+
+    if flagged_for_review and total_removed == 0:
+        status = ExternalAnnotationStatus.FLAGGED_FOR_REVIEW
+        notes = "Potential external annotation or secondary object detected; preserved without inpainting for human review."
+    elif total_removed > 0:
+        status = ExternalAnnotationStatus.MARGINAL_REMOVED
+        parts = []
+        if removed_word_components > 0:
+            parts.append(f"{removed_word_components} detached word/line overlay(s)")
+        if removed_fragments > 0:
+            parts.append(f"{removed_fragments} stray disconnected fragment(s)")
+        detail = " and ".join(parts)
+        notes = (
+            f"Detected and removed {detail} outside primary product body "
+            f"(cleaned area {removed_area_ratio:.2%})."
+        )
+        if flagged_for_review:
+            status = ExternalAnnotationStatus.FLAGGED_FOR_REVIEW
+            notes += " Larger secondary object(s) retained for human review."
+    else:
+        status = ExternalAnnotationStatus.CLEAN
+        notes = "Product foreground clean."
+
+    return cleaned_rgba, {
+        "status": status.value,
+        "removed_count": total_removed,
+        "removed_fragments": removed_fragments,
+        "removed_word_components": removed_word_components,
+        "removed_area_ratio": round(removed_area_ratio, 5),
+        "flagged_for_review": flagged_for_review,
+        "notes": notes,
+    }
+
+
+def tighten_rgba_square_frame(
+    pil_rgba: Image.Image,
+    target_size: Optional[int] = None,
+    margin_ratio: float = 0.08,
+) -> Tuple[Image.Image, List[int]]:
+    """
+    Re-crops an RGBA cutout tightly around surviving foreground pixels after overlay text or
+    fragment stripping and centers it inside a clean square RGBA frame with proportional margin.
+    """
+    rgba = pil_rgba.convert("RGBA") if pil_rgba.mode != "RGBA" else pil_rgba
+    size = int(target_size or max(rgba.width, rgba.height, 1))
+    alpha = np.asarray(rgba, dtype=np.uint8)[:, :, 3]
+    coords = np.argwhere(alpha > 24)
+    if len(coords) < 16:
+        coords = np.argwhere(alpha > 4)
+    if len(coords) == 0:
+        return rgba, [0, 0, int(rgba.width), int(rgba.height)]
+
+    y0, x0 = coords.min(axis=0)
+    y1, x1 = coords.max(axis=0)
+    crop_bbox = [int(x0), int(y0), int(x1) + 1, int(y1) + 1]
+    cropped = rgba.crop(tuple(crop_bbox))
+    cw, ch = cropped.size
+
+    margin = int(round(size * float(margin_ratio)))
+    avail = max(16, size - 2 * margin)
+    scale = min(avail / max(1, cw), avail / max(1, ch))
+    new_w = max(1, int(round(cw * scale)))
+    new_h = max(1, int(round(ch * scale)))
+    resized = cropped.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    paste_x = (size - new_w) // 2
+    paste_y = (size - new_h) // 2
+    canvas.paste(resized, (paste_x, paste_y), mask=resized.getchannel(3))
+    return canvas, crop_bbox
+
+
+def save_cleanup_preview_pair(
+    *,
+    prefix: str,
+    before_img: Image.Image,
+    after_img: Image.Image,
+    sanitization: Optional[Dict[str, Any]] = None,
+    crop_bbox: Optional[List[int]] = None,
+    stage: str = "Reconstruction Input Cleanup",
+    segmented_by_rembg: Optional[bool] = None,
+    label: Optional[str] = None,
+    view_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Persists before/after cleanup PNGs into PREPARED_CACHE_DIR and returns canonical + web URLs
+    along with crop and overlay-sanitization metadata for frontend inspection.
+    """
+    PREPARED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    safe_prefix = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(prefix or "cleanup"))[:80]
+    before_name = f"{safe_prefix}_before.png"
+    after_name = f"{safe_prefix}_after.png"
+    before_img.save(PREPARED_CACHE_DIR / before_name, format="PNG")
+    after_img.save(PREPARED_CACHE_DIR / after_name, format="PNG")
+
+    try:
+        from services.url_utils import build_asset_url
+    except ImportError:
+        try:
+            from backend.services.url_utils import build_asset_url
+        except ImportError:
+            build_asset_url = lambda u: u  # noqa: E731
+
+    before_canon = f"/cache/prepared/{before_name}"
+    after_canon = f"/cache/prepared/{after_name}"
+    payload: Dict[str, Any] = {
+        "stage": stage,
+        "before_canonical_url": before_canon,
+        "before_url": build_asset_url(before_canon),
+        "after_canonical_url": after_canon,
+        "after_url": build_asset_url(after_canon),
+        "original_size": [int(before_img.width), int(before_img.height)],
+        "cleaned_size": [int(after_img.width), int(after_img.height)],
+        "crop_bbox": crop_bbox,
+        "sanitization": sanitization or {},
+    }
+    if segmented_by_rembg is not None:
+        payload["segmented_by_rembg"] = bool(segmented_by_rembg)
+    if label is not None:
+        payload["label"] = label
+    if view_name is not None:
+        payload["view_name"] = view_name
+    return payload
 
 
 class ImagePreparationService:
@@ -182,8 +500,12 @@ class ImagePreparationService:
         )
 
         # Re-evaluate metrics on cleaned alpha
-        if annot_status == ExternalAnnotationStatus.MARGINAL_REMOVED:
+        if annot_status != ExternalAnnotationStatus.CLEAN and metrics.get("sanitization", {}).get("removed_count", 0) > 0:
+            prev_san = metrics.get("sanitization")
+            prev_precomp = metrics.get("precomputed_alpha_preserved", existing_mask_used)
             metrics = self._compute_mask_metrics(cleaned_alpha, w, h)
+            metrics["sanitization"] = prev_san
+            metrics["precomputed_alpha_preserved"] = prev_precomp
 
         # 5. Mask-Quality Gate Evaluation
         gate_status, gate_reason = self._evaluate_quality_gate(metrics)
@@ -386,62 +708,20 @@ class ImagePreparationService:
         metrics: Dict[str, Any]
     ) -> Tuple[np.ndarray, ExternalAnnotationStatus, str]:
         """
-        Distinguishes external non-product visual contamination (watermarks, site logos, CAD dimension lines)
-        from genuine physical product markings (logos printed on product, serial labels).
-        
-        Zero generative inpainting:
-        - If a tiny detached island exists strictly in outer margin corners, it is masked out.
-        - If text/line contamination intersects physical product geometry, it is FLAGGED FOR REVIEW.
+        Distinguishes external non-product visual contamination (detached words, glyph bands,
+        watermarks, site logos, CAD dimension lines, stray fragments) from genuine physical
+        product markings (logos printed on the main contiguous product body).
         """
-        h, w = alpha_arr.shape
-        binary_mask = (alpha_arr > 128).astype(np.uint8)
-        num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(binary_mask, connectivity=8)
-
-        if num_labels <= 2:
-            # Single component or empty -> Clean
-            return alpha_arr, ExternalAnnotationStatus.CLEAN, "Product foreground clean."
-
-        cleaned_alpha = alpha_arr.copy()
-        marginal_removed_count = 0
-        flagged_for_review = False
-        largest_idx = 1 + np.argmax(stats[1:, cv2.CC_STAT_AREA])
-
-        margin_x = int(w * 0.08)
-        margin_y = int(h * 0.08)
-
-        for i in range(1, num_labels):
-            if i == largest_idx:
-                continue
-
-            comp_area = stats[i, cv2.CC_STAT_AREA]
-            cx, cy = centroids[i]
-
-            # Check if this component is a detached corner/margin island (e.g. watermark, site watermark, external text)
-            is_in_margin = (cx < margin_x or cx > w - margin_x or cy < margin_y or cy > h - margin_y)
-            is_small = comp_area < (w * h * 0.015)  # Less than 1.5% of image
-
-            if is_in_margin and is_small:
-                # Safely prune detached external margin annotation
-                cleaned_alpha[labels == i] = 0
-                marginal_removed_count += 1
-            elif comp_area > (w * h * 0.03):
-                # Substantial secondary object or attached annotation
-                flagged_for_review = True
-
-        if flagged_for_review:
-            return (
-                cleaned_alpha,
-                ExternalAnnotationStatus.FLAGGED_FOR_REVIEW,
-                "Potential external annotation or secondary object detected; preserved without inpainting for human review."
-            )
-        elif marginal_removed_count > 0:
-            return (
-                cleaned_alpha,
-                ExternalAnnotationStatus.MARGINAL_REMOVED,
-                f"Isolated and removed {marginal_removed_count} detached margin watermark/annotation artifacts."
-            )
-
-        return cleaned_alpha, ExternalAnnotationStatus.CLEAN, "Product foreground clean."
+        rgb_arr = np.array(pil_orig.convert("RGB"), dtype=np.uint8)
+        rgba_in = Image.fromarray(np.dstack((rgb_arr, alpha_arr)), mode="RGBA")
+        cleaned_rgba, sanitize_stats = sanitize_foreground_rgba_artifacts(rgba_in)
+        cleaned_alpha = np.asarray(cleaned_rgba, dtype=np.uint8)[:, :, 3]
+        metrics["sanitization"] = sanitize_stats
+        return (
+            cleaned_alpha,
+            ExternalAnnotationStatus(sanitize_stats["status"]),
+            sanitize_stats["notes"],
+        )
 
     def _evaluate_quality_gate(self, metrics: Dict[str, Any]) -> Tuple[PreparationStatus, str]:
         """

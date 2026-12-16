@@ -52,12 +52,13 @@ export default function Approval3DStage() {
         job_id: currentJobId,
         product_id: currentId,
       });
+      const normalizedVal = res?.validation ? { ...res.validation, status: res.status } : res;
       if (activeIdRef.current === currentId) {
-        setValidationResult(res);
+        setValidationResult(normalizedVal);
       }
       updateActiveProduct({
-        validationResult: res,
-        status: res.valid ? 'APPROVED' : 'FAILED',
+        validationResult: normalizedVal,
+        status: normalizedVal?.valid !== false ? 'APPROVED' : 'FAILED',
       });
     } catch (err) {
       console.error('Validation error:', err);
@@ -151,16 +152,33 @@ export default function Approval3DStage() {
     });
   };
 
-  const checks = validationResult?.checks || {
-    generation_completed: !!activeProduct?.modelUrl,
-    asset_exists: !!activeProduct?.modelUrl,
-    asset_readable: !!activeProduct?.modelUrl,
-    watertight: activeProduct?.meshStats?.watertight ?? null,
-    euler_characteristic: activeProduct?.meshStats?.euler_characteristic ?? null
+  const normalizedValidation = validationResult?.validation || validationResult || null;
+  const rawChecks = normalizedValidation?.checks || {};
+  const hasModelUrl = Boolean(activeProduct?.modelUrl);
+  const assetAvailable = rawChecks.asset_exists ?? rawChecks.asset_available ?? hasModelUrl;
+  const meshPassed = rawChecks.asset_readable ?? rawChecks.mesh_validation_passed ?? Boolean(
+    normalizedValidation?.quality_axes?.artifact_integrity?.passed ?? (normalizedValidation?.valid !== false && hasModelUrl)
+  );
+  const checks = {
+    generation_completed: rawChecks.generation_completed ?? (hasModelUrl && Boolean(assetAvailable)),
+    asset_exists: Boolean(assetAvailable),
+    asset_readable: Boolean(meshPassed),
+    watertight:
+      rawChecks.watertight ??
+      rawChecks.is_watertight ??
+      normalizedValidation?.is_watertight ??
+      activeProduct?.meshStats?.watertight ??
+      null,
+    euler_characteristic:
+      rawChecks.euler_characteristic ??
+      normalizedValidation?.euler_characteristic ??
+      normalizedValidation?.mesh_stats?.euler_characteristic ??
+      activeProduct?.meshStats?.euler_characteristic ??
+      null,
   };
-  const qaWarnings = validationResult?.qa_warnings || activeProduct?.qaWarnings || [];
+  const qaWarnings = normalizedValidation?.qa_warnings || activeProduct?.qaWarnings || [];
 
-  const isValid = validationResult?.valid !== false && !!activeProduct?.modelUrl;
+  const isValid = normalizedValidation?.valid !== false && hasModelUrl;
 
   if (!activeProduct?.modelUrl) {
     return (
@@ -339,14 +357,14 @@ export default function Approval3DStage() {
 
         {/* CR2 6-Axis Quality & Lineage Telemetry (No Fabricated Percentages) */}
         {(() => {
-          const qaAxes = validationResult?.quality_axes || null;
+          const qaAxes = normalizedValidation?.quality_axes || null;
           const topo = qaAxes?.topological_quality || {};
           const tex = qaAxes?.texture_completeness || {};
           const geom = qaAxes?.geometric_validity || {};
-          const rawComps = topo.raw_indexed_components ?? validationResult?.raw_indexed_components ?? activeProduct?.meshStats?.raw_indexed_components;
-          const geomComps = topo.geometric_components ?? validationResult?.geometric_components ?? activeProduct?.meshStats?.geometric_components ?? activeProduct?.meshStats?.components;
-          const faceRatio = topo.largest_component_face_ratio ?? validationResult?.largest_component_face_ratio;
-          const areaRatio = topo.largest_component_area_ratio ?? validationResult?.largest_component_area_ratio;
+          const rawComps = topo.raw_indexed_components ?? normalizedValidation?.raw_indexed_components ?? activeProduct?.meshStats?.raw_indexed_components;
+          const geomComps = topo.geometric_components ?? normalizedValidation?.geometric_components ?? activeProduct?.meshStats?.geometric_components ?? activeProduct?.meshStats?.components;
+          const faceRatio = topo.largest_component_face_ratio ?? normalizedValidation?.largest_component_face_ratio;
+          const areaRatio = topo.largest_component_area_ratio ?? normalizedValidation?.largest_component_area_ratio;
 
           return (
             <div className="mt-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E2C52] space-y-3">

@@ -428,7 +428,8 @@ class ReconstructionService:
                 output_glb_path=output_path,
                 product_name=product_name,
                 primary_reference=primary_reference,
-                progress_callback=progress_callback
+                progress_callback=progress_callback,
+                allow_generated_views=bool(meta.get("allow_generated_views", False)),
             )
 
             t_total_sec = round(time.perf_counter() - t_req_start, 2)

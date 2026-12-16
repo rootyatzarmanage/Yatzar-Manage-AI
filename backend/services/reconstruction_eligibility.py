@@ -164,6 +164,27 @@ def compute_layout_metrics(pil_image: Image.Image) -> Dict[str, Any]:
     # 4. Separated large blobs (detects side-by-side collages / multi-product catalog layouts)
     closed_fg = cv2.morphologyEx(fg_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)))
     num_lbl, _, mstats, _ = cv2.connectedComponentsWithStats(closed_fg, connectivity=8)
+
+    # Separate external page/caption text from physical hardware details (vents, grilles, keys) on a solid product
+    contours_ext, _ = cv2.findContours(closed_fg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    filled_largest = np.zeros_like(closed_fg)
+    largest_interior_solidity = 1.0
+    if contours_ext:
+        largest_cnt = max(contours_ext, key=cv2.contourArea)
+        cv2.drawContours(filled_largest, [largest_cnt], -1, 255, -1)
+        filled_pixels = filled_largest > 0
+        if np.any(filled_pixels):
+            largest_interior_solidity = float(np.mean(fg_mask[filled_pixels] > 0))
+    interior_largest = cv2.erode(filled_largest, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5)))
+    ext_glyph_blobs = [
+        s for s in glyph_blobs
+        if interior_largest[
+            min(sh - 1, max(0, int(s[cv2.CC_STAT_TOP] + s[cv2.CC_STAT_HEIGHT] // 2))),
+            min(sw - 1, max(0, int(s[cv2.CC_STAT_LEFT] + s[cv2.CC_STAT_WIDTH] // 2))),
+        ] == 0
+    ]
+    external_text_glyph_count = len(ext_glyph_blobs)
+    external_text_row_count = len({int(s[cv2.CC_STAT_TOP] // 12) for s in ext_glyph_blobs})
     closed_fg_px = max(1, int(np.sum(closed_fg > 0)))
     major_boxes: List[Tuple[int, int, int, int, int]] = []
     for lbl in range(1, num_lbl):
@@ -190,6 +211,9 @@ def compute_layout_metrics(pil_image: Image.Image) -> Dict[str, Any]:
         "long_horizontal_lines": long_h_lines,
         "text_glyph_count": text_glyph_count,
         "text_row_count": text_row_count,
+        "external_text_glyph_count": external_text_glyph_count,
+        "external_text_row_count": external_text_row_count,
+        "largest_interior_solidity": round(largest_interior_solidity, 3),
         "fg_occupancy": round(fg_occupancy, 3),
         "border_uniform_ratio": round(border_uniform_ratio, 3),
         "border_clip_ratio": round(border_clip_ratio, 3),
@@ -297,6 +321,10 @@ def evaluate_reconstruction_eligibility(
             long_h = layout["long_horizontal_lines"]
             glyphs = layout["text_glyph_count"]
             rows = layout["text_row_count"]
+            ext_glyphs = layout.get("external_text_glyph_count", glyphs)
+            ext_rows = layout.get("external_text_row_count", rows)
+            interior_solidity = layout.get("largest_interior_solidity", 1.0)
+            major_blobs = layout.get("major_blob_count", 1)
             sep_pairs = layout["separated_major_pairs"]
             occ = layout["fg_occupancy"]
             clip = layout["border_clip_ratio"]
@@ -310,10 +338,18 @@ def evaluate_reconstruction_eligibility(
 
             text_glyph_limit = 50 if vlm_ok else 35
             text_row_limit = 10 if vlm_ok else 9
-            if glyphs >= text_glyph_limit and rows >= text_row_limit:
+            has_external_doc_text = ext_glyphs >= text_glyph_limit and ext_rows >= text_row_limit
+            is_unisolated_dense_text = (
+                glyphs >= text_glyph_limit
+                and rows >= text_row_limit
+                and (major_blobs != 1 or border_u < 0.70 or interior_solidity < 0.75)
+            )
+            if has_external_doc_text or is_unisolated_dense_text:
+                rep_glyphs = ext_glyphs if has_external_doc_text else glyphs
+                rep_rows = ext_rows if has_external_doc_text else rows
                 flags.append("text_dominant_layout")
                 block_reasons.append(
-                    f"Text-dominant catalog/document layout detected ({glyphs} glyph blobs across {rows} rows)"
+                    f"Text-dominant catalog/document layout detected ({rep_glyphs} glyph blobs across {rep_rows} rows)"
                 )
 
             if sep_pairs >= 1 and border_u >= 0.55:

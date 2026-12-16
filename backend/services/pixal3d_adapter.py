@@ -123,10 +123,21 @@ def prepare_pixal3d_input_image(pil_img: Image.Image) -> Tuple[Image.Image, Dict
             f"Input RGBA image has an empty or insufficient foreground alpha mask (coverage={coverage:.4f})."
         )
 
+    try:
+        from services.image_preparation_service import sanitize_foreground_rgba_artifacts
+    except ImportError:
+        from backend.services.image_preparation_service import sanitize_foreground_rgba_artifacts
+
+    rgba, sanitize_stats = sanitize_foreground_rgba_artifacts(rgba)
+    if sanitize_stats.get("removed_count", 0) > 0:
+        alpha = np.asarray(rgba, dtype=np.uint8)[:, :, 3]
+        coverage = float(np.mean(alpha > 204))
+
     return rgba, {
         "alpha_preserved": True,
         "segmentation_mode": "precomputed_alpha_mask",
         "alpha_coverage": round(coverage, 4),
+        "sanitization": sanitize_stats,
     }
 
 
@@ -384,6 +395,55 @@ class Pixal3DProductionAdapter:
             f"(alpha_preserved={prep_meta['alpha_preserved']})"
         )
         image_preprocessed = pipeline.preprocess_image(prepared_input_img)
+        try:
+            from services.image_preparation_service import (
+                sanitize_foreground_rgba_artifacts,
+                tighten_rgba_square_frame,
+                save_cleanup_preview_pair,
+            )
+        except ImportError:
+            from backend.services.image_preparation_service import (
+                sanitize_foreground_rgba_artifacts,
+                tighten_rgba_square_frame,
+                save_cleanup_preview_pair,
+            )
+        image_preprocessed, post_prep_sanitize = sanitize_foreground_rgba_artifacts(image_preprocessed)
+        crop_bbox = [0, 0, int(image_preprocessed.width), int(image_preprocessed.height)]
+        if post_prep_sanitize.get("removed_count", 0) > 0:
+            logger.info(
+                f"[PIXAL3D ADAPTER] Post-preprocess sanitizer removed overlay words/fragments: "
+                f"{post_prep_sanitize.get('notes')}"
+            )
+            image_preprocessed, crop_bbox = tighten_rgba_square_frame(image_preprocessed, margin_ratio=0.08)
+
+        pre_sanitize = prep_meta.get("sanitization") if isinstance(prep_meta.get("sanitization"), dict) else None
+        effective_sanitize = post_prep_sanitize
+        if pre_sanitize and pre_sanitize.get("removed_count", 0) > 0:
+            effective_sanitize = {
+                **post_prep_sanitize,
+                "removed_count": int(post_prep_sanitize.get("removed_count", 0)) + int(pre_sanitize.get("removed_count", 0)),
+                "removed_fragments": int(post_prep_sanitize.get("removed_fragments", 0)) + int(pre_sanitize.get("removed_fragments", 0)),
+                "removed_word_components": int(post_prep_sanitize.get("removed_word_components", 0)) + int(pre_sanitize.get("removed_word_components", 0)),
+                "notes": (
+                    f"{pre_sanitize.get('notes', '')} {post_prep_sanitize.get('notes', '')}".strip()
+                    if post_prep_sanitize.get("removed_count", 0) > 0
+                    else pre_sanitize.get("notes", post_prep_sanitize.get("notes", ""))
+                ),
+            }
+
+        cleanup_preview: Optional[Dict[str, Any]] = None
+        try:
+            cleanup_preview = save_cleanup_preview_pair(
+                prefix=f"sv_{output_glb_path.stem}_{uuid.uuid4().hex[:6]}",
+                before_img=raw_pil_img.convert("RGBA"),
+                after_img=image_preprocessed,
+                sanitization=effective_sanitize,
+                crop_bbox=crop_bbox,
+                stage="Pixal3D Single-View Input Cleanup",
+                segmented_by_rembg=not bool(prep_meta.get("alpha_preserved", False)),
+            )
+        except Exception as cp_err:
+            logger.warning(f"[PIXAL3D ADAPTER] Non-fatal cleanup preview write warning: {cp_err}")
 
         # Save temporary preprocessed image for MoGe camera estimation (CR2-013: deterministic finally cleanup)
         tmp_prep_path = output_glb_path.parent / f"_tmp_prep_{uuid.uuid4().hex[:8]}.png"
@@ -542,6 +602,8 @@ class Pixal3DProductionAdapter:
             "generation_time_ms": int(elapsed_sec * 1000),
             "call_count": self.call_count,
             "preprocessing": prep_meta,
+            "cleanup_preview": cleanup_preview,
+            "cleanup_comparisons": [cleanup_preview] if cleanup_preview else [],
             "camera_estimation": {"source": "MoGe-2", "validated": True, **camera_params},
             "mesh_telemetry": {
                 "vertices": num_verts,

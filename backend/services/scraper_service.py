@@ -1146,7 +1146,54 @@ class ScrapingPipelineManager:
         # -------------------------------------------------------------
         # STEP 8: PRE-DOWNLOAD URL NORMALIZATION, DISCOVERY LOG & DEDUP
         # -------------------------------------------------------------
-        emit_progress("Deduplicating & Downloading Candidates", 0.60, {"query_log": query_log})
+        def _build_partial_snapshot(
+            phase_label: str,
+            raw_list: List[Dict[str, Any]],
+            ver_list: Optional[List[Dict[str, Any]]] = None,
+            unc_list: Optional[List[Dict[str, Any]]] = None,
+            rej_list: Optional[List[Dict[str, Any]]] = None,
+            dup_list: Optional[List[Dict[str, Any]]] = None,
+        ) -> Dict[str, Any]:
+            ver_l = ver_list or []
+            unc_l = unc_list or []
+            rej_l = rej_list or []
+            dup_l = dup_list or []
+            return {
+                "success": True,
+                "partial": True,
+                "current_phase": phase_label,
+                "verified_candidates": ver_l,
+                "candidates": ver_l,
+                "uncertain_candidates": unc_l,
+                "rejected_candidates": rej_l,
+                "duplicate_candidates": dup_l,
+                "raw_discoveries": raw_list,
+                "query_log": list(query_log),
+                "sources": list(discovered_sources),
+                "elapsed_time_sec": round(time.time() - t_pipeline_start, 2),
+                "validation_status_info": VLMViewpointClassifier.get_service_status(),
+                "research_summary": {
+                    "partial": True,
+                    "raw_discovered": len(raw_list),
+                    "verified": len(ver_l),
+                    "uncertain": len(unc_l),
+                    "rejected": len(rej_l),
+                    "duplicates": len(dup_l),
+                    "queries_executed": len(query_log),
+                },
+            }
+
+        emit_progress(
+            "Deduplicating & Downloading Candidates",
+            0.60,
+            {
+                "query_log": query_log,
+                "partial_results": _build_partial_snapshot(
+                    "Deduplicating & Downloading Candidates",
+                    all_raw_candidates,
+                ),
+            },
+        )
 
         raw_discoveries: List[Dict[str, Any]] = []
         raw_disc_by_id: Dict[str, Dict[str, Any]] = {}
@@ -1553,7 +1600,49 @@ class ScrapingPipelineManager:
         # -------------------------------------------------------------
         if cancellation_check and cancellation_check():
             return {"cancelled": True, "candidates": []}
-        emit_progress("Semantic & Identity Verification", 0.85)
+
+        # Build interim preview cards from DINOv2-scored & prefiltered sets before slow VLM verification
+        _interim_uncertain = []
+        for ec in evaluated_candidates:
+            ec_dims = ec.get("image_dimensions")
+            dims_obj = (
+                {"width": int(ec_dims[0]), "height": int(ec_dims[1])}
+                if isinstance(ec_dims, (tuple, list)) and len(ec_dims) == 2
+                else (ec_dims if isinstance(ec_dims, dict) else {"width": 0, "height": 0})
+            )
+            _interim_uncertain.append({
+                "id": ec.get("id"),
+                "url": ec.get("url", ""),
+                "original_image_url": ec.get("original_image_url") or ec.get("url", ""),
+                "source_url": ec.get("original_image_url") or ec.get("url", ""),
+                "thumbnail_url": ec.get("thumbnail_url", ""),
+                "source_page_url": ec.get("source_page_url", ""),
+                "source_domain": ec.get("source_domain", ""),
+                "title": ec.get("title", "Product View"),
+                "source": ec.get("source", "Web Search"),
+                "source_type": ec.get("source_type", "IMAGE_SEARCH"),
+                "query": ec.get("query", ""),
+                "image_dimensions": dims_obj,
+                "validation_status": "PENDING_VLM",
+                "verification_status": "PENDING_VLM",
+                "status": "UNCERTAIN",
+                "visual_sim_to_seed": ec.get("visual_sim_to_seed"),
+                "dino_similarity": ec.get("dino_similarity"),
+                "explanation": "Downloaded and DINOv2-scored; awaiting semantic VLM verification...",
+            })
+        emit_progress(
+            "Semantic & Identity Verification",
+            0.85,
+            {
+                "partial_results": _build_partial_snapshot(
+                    "Semantic & Identity Verification",
+                    raw_discoveries,
+                    unc_list=_interim_uncertain,
+                    rej_list=rejected_cards,
+                    dup_list=duplicate_cards,
+                )
+            },
+        )
 
         t_sem_start = time.time()
         external_budget = ExternalServiceBudget()
@@ -1999,24 +2088,39 @@ class ScrapingPipelineManager:
             core = ", ".join(parts)
             return f"{prefix}: {core}." + (f" ({sel_r})" if sel_r else "")
 
+        slot_priority_map = {
+            "FRONT_0": 0,
+            "RIGHT_90": 1,
+            "BACK_180": 2,
+            "LEFT_270": 3,
+            "OBLIQUE_45": 4,
+            "OBLIQUE_315": 5,
+            "TOP_ELEV": 6,
+            "BOTTOM_ELEV": 7,
+        }
         rec_pool = sorted(
             verified_photo_cards,
             key=lambda c: (
                 1 if (best_ref_obj and c["id"] == best_ref_obj["id"]) else 0,
-                rank_scores_by_id.get(c["id"], 0.0)
+                1 if resolve_viewpoint_pose_record(c).get("canonical_slot") in slot_priority_map else 0,
+                -slot_priority_map.get(resolve_viewpoint_pose_record(c).get("canonical_slot"), 99),
+                rank_scores_by_id.get(c["id"], 0.0),
             ),
             reverse=True
         )
-        seen_rec_vps = set()
+        seen_rec_slots = set()
         for card in rec_pool:
             is_prim = bool(best_ref_obj and card["id"] == best_ref_obj["id"])
+            pose_c = resolve_viewpoint_pose_record(card)
+            c_slot = pose_c.get("canonical_slot")
             vp_val = card.get("verified_viewpoint") or "UNKNOWN"
             if not is_prim:
                 if len(recommendations) >= 4:
                     continue
-                if vp_val in seen_rec_vps and len(recommendations) >= 2 and vp_val != "UNKNOWN":
+                if not c_slot or c_slot in seen_rec_slots:
                     continue
-            seen_rec_vps.add(vp_val)
+            if c_slot:
+                seen_rec_slots.add(c_slot)
             card["ai_recommended"] = True
             card["is_primary_recommendation"] = is_prim
             reason_txt = _build_rec_reason(card, is_prim)
@@ -2027,6 +2131,7 @@ class ScrapingPipelineManager:
                 "title": card["title"],
                 "view": card.get("view", "UNKNOWN"),
                 "verified_viewpoint": vp_val,
+                "canonical_slot": c_slot,
                 "image_dimensions": card.get("image_dimensions"),
                 "visual_sim_to_seed": card.get("visual_sim_to_seed"),
                 "is_primary": is_prim,
@@ -2034,6 +2139,12 @@ class ScrapingPipelineManager:
             })
 
         mv_readiness = validate_multiview_set(recommendations, allow_generated_views=False, strict_eligibility=True)
+        if mv_readiness.get("ready") and mv_readiness.get("ordered_views"):
+            ordered_ids = {str(v.get("id")) for v in mv_readiness["ordered_views"] if v.get("id")}
+            selected_views = [c for c in verified_photo_cards if str(c.get("id")) in ordered_ids]
+        elif recommendations:
+            rec_id_set = {str(r.get("id")) for r in recommendations if r.get("id")}
+            selected_views = [c for c in verified_photo_cards if str(c.get("id")) in rec_id_set]
         ai_recommendation_summary = {
             "primary_id": best_ref_obj["id"] if best_ref_obj else (recommendations[0]["id"] if recommendations else None),
             "recommended_ids": [r["id"] for r in recommendations],

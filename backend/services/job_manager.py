@@ -304,6 +304,198 @@ def compute_request_fingerprint(
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:24]
 
 
+_TIMING_BASELINE_CACHE: Dict[str, Any] = {"ts": 0.0, "data": {}}
+
+
+def _get_cached_timing_baselines(db: Optional[YatzarDatabase] = None) -> Dict[str, Dict[str, Any]]:
+    now = time.monotonic()
+    if (now - float(_TIMING_BASELINE_CACHE["ts"])) < 3.0 and _TIMING_BASELINE_CACHE["data"]:
+        return _TIMING_BASELINE_CACHE["data"]
+    database = db or YatzarDatabase.get_instance()
+    try:
+        baselines = database.get_execution_timing_baselines()
+    except Exception:
+        baselines = {}
+    _TIMING_BASELINE_CACHE["ts"] = now
+    _TIMING_BASELINE_CACHE["data"] = baselines
+    return baselines
+
+
+def _invalidate_timing_baseline_cache() -> None:
+    _TIMING_BASELINE_CACHE["ts"] = 0.0
+
+
+def _is_inference_phase_started(job_kind: str, phase: str, pct: float) -> bool:
+    pl = str(phase or "").lower()
+    if job_kind == "zero123plus":
+        return ("running zero123" in pl) or ("diffusion" in pl) or float(pct or 0.0) >= 0.40
+    if "executing sparse structure" in pl or "dit" in pl or "stage 1" in pl or "sampling" in pl or "inference" in pl:
+        return True
+    return float(pct or 0.0) >= 0.30
+
+
+def compute_job_timing_and_eta(
+    *,
+    job_kind: str,
+    engine: str,
+    status: str,
+    created_at: float,
+    started_at: Optional[float],
+    completed_at: Optional[float],
+    progress: float,
+    model_loaded_at: Optional[float] = None,
+    cold_warm_mode: Optional[str] = None,
+    profile_id: Optional[str] = None,
+    queue_position: int = 0,
+    active_job_remaining_sec: Optional[float] = None,
+    db: Optional[YatzarDatabase] = None,
+) -> Dict[str, Any]:
+    """
+    Computes authoritative queue-wait duration, execution elapsed duration,
+    total duration, cold/warm loading info, and adaptive ETA without ever
+    fabricating confidence or hitting 100% prior to terminal COMPLETED.
+    """
+    now = time.time()
+    c_at = float(created_at or now)
+    s_at = float(started_at) if started_at else None
+    e_at = float(completed_at) if completed_at else None
+
+    if s_at is not None:
+        queue_wait_sec = max(0.0, s_at - c_at)
+        exec_end = e_at if e_at is not None else now
+        execution_elapsed_sec = max(0.0, exec_end - s_at)
+    else:
+        if status == UnifiedJobStatus.QUEUED.value:
+            queue_wait_sec = max(0.0, now - c_at)
+        elif e_at is not None:
+            queue_wait_sec = max(0.0, e_at - c_at)
+        else:
+            queue_wait_sec = 0.0
+        execution_elapsed_sec = 0.0
+
+    total_end = e_at if e_at is not None else now
+    total_elapsed_sec = max(0.0, total_end - c_at)
+
+    ml_sec: Optional[float] = None
+    if model_loaded_at is not None and s_at is not None and float(model_loaded_at) >= s_at:
+        ml_sec = round(float(model_loaded_at) - s_at, 2)
+
+    eng_l = str(engine or "").lower()
+    if job_kind == "research":
+        bucket = "research"
+    elif job_kind == "zero123plus":
+        bucket = "zero123plus"
+    elif ("mv" in eng_l) or ("multi" in eng_l):
+        bucket = "pixal3d-mv"
+    else:
+        bucket = "pixal3d"
+
+    baselines = _get_cached_timing_baselines(db)
+    base = baselines.get(bucket) or {}
+    sample_count = int(base.get("sample_count") or 0)
+    hist_med = float(base["median_exec_sec"]) if base.get("median_exec_sec") else None
+
+    pct = max(0.0, min(1.0, float(progress or 0.0)))
+    eta: Dict[str, Any] = {
+        "estimated_remaining_sec": None,
+        "estimated_total_sec": None,
+        "reliable": False,
+        "basis": "estimating",
+        "sample_count": sample_count,
+        "historical_median_sec": hist_med,
+        "cold_warm_mode": cold_warm_mode or ("in_process" if job_kind == "research" else "cold_subprocess"),
+        "profile_id": profile_id,
+    }
+
+    if status == UnifiedJobStatus.COMPLETED.value:
+        eta.update({
+            "estimated_remaining_sec": 0.0,
+            "estimated_total_sec": round(execution_elapsed_sec, 2),
+            "reliable": True,
+            "basis": "completed",
+        })
+    elif status in (
+        UnifiedJobStatus.FAILED.value,
+        UnifiedJobStatus.CANCELLED.value,
+        UnifiedJobStatus.INTERRUPTED.value,
+    ):
+        eta.update({
+            "estimated_remaining_sec": None,
+            "estimated_total_sec": None,
+            "reliable": False,
+            "basis": "terminal_stopped",
+        })
+    elif status == UnifiedJobStatus.QUEUED.value:
+        if hist_med is not None and sample_count >= 1:
+            if queue_position > 0 and active_job_remaining_sec is not None:
+                rem = round(hist_med + max(0.0, float(active_job_remaining_sec)), 1)
+                eta.update({
+                    "estimated_remaining_sec": rem,
+                    "estimated_total_sec": round(hist_med, 1),
+                    "reliable": True,
+                    "basis": "historical_plus_queue",
+                })
+            elif queue_position <= 1 and active_job_remaining_sec is None:
+                eta.update({
+                    "estimated_remaining_sec": round(hist_med, 1),
+                    "estimated_total_sec": round(hist_med, 1),
+                    "reliable": True,
+                    "basis": "historical_median",
+                })
+            else:
+                eta["basis"] = "estimating_queue_ahead"
+        else:
+            eta["basis"] = "estimating_no_baseline"
+    elif status == UnifiedJobStatus.RUNNING.value:
+        if hist_med is not None and sample_count >= 1:
+            if pct >= 0.20 and execution_elapsed_sec >= 4.0:
+                implied_total = execution_elapsed_sec / min(0.98, pct)
+                blended_total = max(execution_elapsed_sec + 1.0, 0.45 * hist_med + 0.55 * implied_total)
+                rem = max(1.0, blended_total - execution_elapsed_sec)
+                eta.update({
+                    "estimated_remaining_sec": round(rem, 1),
+                    "estimated_total_sec": round(blended_total, 1),
+                    "reliable": True,
+                    "basis": "blended_historical_and_progress",
+                })
+            else:
+                est_total = max(execution_elapsed_sec + 2.0, hist_med)
+                rem = max(1.0, est_total - execution_elapsed_sec)
+                eta.update({
+                    "estimated_remaining_sec": round(rem, 1),
+                    "estimated_total_sec": round(est_total, 1),
+                    "reliable": True,
+                    "basis": "historical_median",
+                })
+        else:
+            # First run for this model/mode: show Estimating... until meaningful inference progress arrives
+            if pct >= 0.30 and execution_elapsed_sec >= 8.0:
+                implied_total = execution_elapsed_sec / min(0.98, pct)
+                rem = max(1.0, implied_total - execution_elapsed_sec)
+                eta.update({
+                    "estimated_remaining_sec": round(rem, 1),
+                    "estimated_total_sec": round(implied_total, 1),
+                    "reliable": True,
+                    "basis": "live_progress_rate",
+                })
+            else:
+                eta["basis"] = "estimating_warming_up"
+
+    display_progress = 1.0 if status == UnifiedJobStatus.COMPLETED.value else min(0.99, pct)
+    return {
+        "server_now": round(now, 3),
+        "queue_wait_sec": round(queue_wait_sec, 2),
+        "execution_elapsed_sec": round(execution_elapsed_sec, 2),
+        "total_elapsed_sec": round(total_elapsed_sec, 2),
+        "model_loaded_at": model_loaded_at,
+        "model_load_sec": ml_sec,
+        "cold_warm_mode": cold_warm_mode or ("in_process" if job_kind == "research" else "cold_subprocess"),
+        "profile_id": profile_id,
+        "progress_clamped": round(display_progress, 3),
+        "eta": eta,
+    }
+
+
 # ============================================================================
 # JOB MODELS
 # ============================================================================
@@ -344,17 +536,26 @@ class ResearchJob:
         self.cancellation_requested = False
         self.cancel_reason: Optional[str] = None
         self.stage_telemetry: Dict[str, Any] = {}
+        self.partial_results: Optional[Dict[str, Any]] = None
         self.worker_pid: Optional[int] = None
 
-    def to_dict(self) -> Dict[str, Any]:
-        elapsed = self.elapsed_time_sec
-        if self.status == UnifiedJobStatus.RUNNING.value and self.started_at:
-            elapsed = round(time.time() - self.started_at, 2)
-        elif self.completed_at and self.started_at:
-            elapsed = round(self.completed_at - self.started_at, 2)
+    def to_dict(self, db: Optional[YatzarDatabase] = None) -> Dict[str, Any]:
+        timing = compute_job_timing_and_eta(
+            job_kind="research",
+            engine="research",
+            status=self.status,
+            created_at=self.created_at,
+            started_at=self.started_at,
+            completed_at=self.completed_at,
+            progress=self.progress,
+            cold_warm_mode="in_process",
+            db=db,
+        )
+        elapsed = timing["execution_elapsed_sec"] if self.started_at else self.elapsed_time_sec
 
         return {
             "job_id": self.job_id,
+            "job_kind": "research",
             "product_id": self.product_id,
             "product_name": self.product_payload.get("name") or self.product_payload.get("product_title") or "",
             "product_sku": self.product_payload.get("modelNumber") or self.product_payload.get("product_sku") or "",
@@ -362,7 +563,12 @@ class ResearchJob:
             "created_at": self.created_at,
             "started_at": self.started_at,
             "completed_at": self.completed_at,
-            "progress": round(self.progress, 2),
+            "server_now": timing["server_now"],
+            "queue_wait_sec": timing["queue_wait_sec"],
+            "execution_elapsed_sec": elapsed,
+            "total_elapsed_sec": timing["total_elapsed_sec"],
+            "cold_warm_mode": timing["cold_warm_mode"],
+            "progress": timing["progress_clamped"],
             "current_phase": self.current_phase,
             "elapsed_time_sec": elapsed,
             "executionTime": f"{elapsed}s",
@@ -379,7 +585,9 @@ class ResearchJob:
             "cancellation_requested": self.cancellation_requested,
             "cancel_reason": self.cancel_reason,
             "stage_telemetry": self.stage_telemetry,
+            "eta": timing["eta"],
             "has_results": bool(self.results),
+            "has_partial_results": bool(self.partial_results),
         }
 
 
@@ -425,13 +633,32 @@ class GenerationJob:
         self.attempt_number = attempt_number
         self.cancellation_requested = False
         self.worker_pid: Optional[int] = None
+        self.model_loaded_at: Optional[float] = None
+        self.cold_warm_mode: str = "cold_subprocess"
 
-    def to_dict(self, queue_position: int = 0) -> Dict[str, Any]:
-        elapsed = 0.0
-        if self.status == UnifiedJobStatus.RUNNING.value and self.started_at:
-            elapsed = round(time.time() - self.started_at, 2)
-        elif self.completed_at and self.started_at:
-            elapsed = round(self.completed_at - self.started_at, 2)
+    def to_dict(
+        self,
+        queue_position: int = 0,
+        *,
+        db: Optional[YatzarDatabase] = None,
+        active_job_remaining_sec: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        timing = compute_job_timing_and_eta(
+            job_kind="zero123plus",
+            engine="sudo-ai/zero123plus-v1.1",
+            status=self.status,
+            created_at=self.created_at,
+            started_at=self.started_at,
+            completed_at=self.completed_at,
+            progress=self.progress,
+            model_loaded_at=self.model_loaded_at,
+            cold_warm_mode=self.cold_warm_mode,
+            profile_id=self.profile_id,
+            queue_position=queue_position,
+            active_job_remaining_sec=active_job_remaining_sec,
+            db=db,
+        )
+        elapsed = timing["execution_elapsed_sec"]
 
         return {
             "job_id": self.job_id,
@@ -439,15 +666,24 @@ class GenerationJob:
             "product_id": self.product_id,
             "reference_image": self.reference_image,
             "engine": "sudo-ai/zero123plus-v1.1",
+            "profile_id": self.profile_id,
             "status": self.status,
             "current_phase": self.current_phase,
-            "progress": round(float(self.progress), 2),
+            "progress": timing["progress_clamped"],
             "queue_position": queue_position,
             "created_at": self.created_at,
             "started_at": self.started_at,
             "completed_at": self.completed_at,
+            "server_now": timing["server_now"],
+            "queue_wait_sec": timing["queue_wait_sec"],
+            "execution_elapsed_sec": elapsed,
+            "total_elapsed_sec": timing["total_elapsed_sec"],
+            "model_loaded_at": timing["model_loaded_at"],
+            "model_load_sec": timing["model_load_sec"],
+            "cold_warm_mode": timing["cold_warm_mode"],
             "elapsed_time_sec": elapsed,
             "generation_time_sec": self.generation_time_sec or elapsed,
+            "eta": timing["eta"],
             "request_fingerprint": self.request_fingerprint,
             "root_job_id": self.root_job_id,
             "parent_job_id": self.parent_job_id,
@@ -503,13 +739,37 @@ class ReconstructionJob:
         self.retry_reason = retry_reason
         self.cancellation_requested = False
         self.worker_pid: Optional[int] = None
+        self.model_loaded_at: Optional[float] = None
+        self.cold_warm_mode: str = "cold_subprocess"
 
-    def to_dict(self, queue_position: int = 0) -> Dict[str, Any]:
-        elapsed = 0.0
-        if self.status == UnifiedJobStatus.RUNNING.value and self.started_at:
-            elapsed = round(time.time() - self.started_at, 2)
-        elif self.completed_at and self.started_at:
-            elapsed = round(self.completed_at - self.started_at, 2)
+    def to_dict(
+        self,
+        queue_position: int = 0,
+        *,
+        db: Optional[YatzarDatabase] = None,
+        active_job_remaining_sec: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        is_mv = bool(self.result.get("is_multiview", False)) if self.result else (
+            self.engine.lower() in ("pixal3d-mv", "pixal3d_mv", "multiview", "multi-view")
+            or self.product_metadata.get("workflow_mode") == "multiview_explicit"
+        )
+        profile_id = self.product_metadata.get("profile_id")
+        timing = compute_job_timing_and_eta(
+            job_kind="reconstruction",
+            engine=self.engine,
+            status=self.status,
+            created_at=self.created_at,
+            started_at=self.started_at,
+            completed_at=self.completed_at,
+            progress=self.progress,
+            model_loaded_at=self.model_loaded_at,
+            cold_warm_mode=self.cold_warm_mode,
+            profile_id=profile_id,
+            queue_position=queue_position,
+            active_job_remaining_sec=active_job_remaining_sec,
+            db=db,
+        )
+        elapsed = timing["execution_elapsed_sec"]
 
         return {
             "job_id": self.job_id,
@@ -518,15 +778,24 @@ class ReconstructionJob:
             "product_name": self.product_name,
             "reference_image": self.reference_image,
             "engine": self.engine,
+            "profile_id": profile_id,
             "status": self.status,
             "current_phase": self.current_phase,
-            "progress": self.progress,
+            "progress": timing["progress_clamped"],
             "created_at": self.created_at,
             "started_at": self.started_at,
             "completed_at": self.completed_at,
+            "server_now": timing["server_now"],
+            "queue_wait_sec": timing["queue_wait_sec"],
+            "execution_elapsed_sec": elapsed,
+            "total_elapsed_sec": timing["total_elapsed_sec"],
+            "model_loaded_at": timing["model_loaded_at"],
+            "model_load_sec": timing["model_load_sec"],
+            "cold_warm_mode": timing["cold_warm_mode"],
             "elapsed_time_sec": elapsed,
             "generation_time_sec": self.generation_time_sec or elapsed,
             "queue_position": queue_position,
+            "eta": timing["eta"],
             "selected_image_id": self.product_metadata.get("selected_image_id"),
             "selected_image_ids": self.product_metadata.get("selected_image_ids"),
             "selection_source": self.product_metadata.get("selection_source"),
@@ -539,10 +808,7 @@ class ReconstructionJob:
             "attempt_number": self.attempt_number,
             "retry_reason": self.retry_reason,
             "worker_pid": self.worker_pid,
-            "is_multiview": bool(self.result.get("is_multiview", False)) if self.result else (
-                self.engine.lower() in ("pixal3d-mv", "pixal3d_mv", "multiview", "multi-view")
-                or self.product_metadata.get("workflow_mode") == "multiview_explicit"
-            ),
+            "is_multiview": is_mv,
             "error": self.error,
             "error_code": self.error_code,
             "recoverable": self.recoverable,
@@ -1030,13 +1296,59 @@ class ResearchJobManager(_ManagerBaseMixin):
 
     def get_job_status(self, identifier: str) -> Optional[Dict[str, Any]]:
         job = self.get_job_by_id_or_product(identifier)
-        return job.to_dict() if job else None
+        return job.to_dict(db=self._db) if job else None
 
-    def get_job_results(self, identifier: str) -> Optional[Dict[str, Any]]:
+    def get_job_results(self, identifier: str, include_partial: bool = False) -> Optional[Dict[str, Any]]:
         job = self.get_job_by_id_or_product(identifier)
-        if not job or job.status != UnifiedJobStatus.COMPLETED.value or not job.results:
+        if not job:
             return None
-        return job.results
+        if job.status == UnifiedJobStatus.COMPLETED.value and job.results:
+            return job.results
+        if include_partial:
+            timing = job.to_dict(db=self._db)
+            if job.partial_results:
+                return {
+                    **job.partial_results,
+                    "job_id": job.job_id,
+                    "product_id": job.product_id,
+                    "status": job.status,
+                    "current_phase": job.current_phase,
+                    "progress": timing.get("progress", 0.0),
+                    "elapsed_time_sec": timing.get("execution_elapsed_sec", 0.0),
+                    "queue_wait_sec": timing.get("queue_wait_sec", 0.0),
+                    "eta": timing.get("eta"),
+                    "partial": True,
+                }
+            return {
+                "success": True,
+                "partial": True,
+                "job_id": job.job_id,
+                "product_id": job.product_id,
+                "status": job.status,
+                "current_phase": job.current_phase,
+                "progress": timing.get("progress", 0.0),
+                "elapsed_time_sec": timing.get("execution_elapsed_sec", 0.0),
+                "queue_wait_sec": timing.get("queue_wait_sec", 0.0),
+                "eta": timing.get("eta"),
+                "verified_candidates": [],
+                "candidates": [],
+                "uncertain_candidates": [],
+                "rejected_candidates": [],
+                "duplicate_candidates": [],
+                "raw_discoveries": [],
+                "query_log": (job.stage_telemetry or {}).get("query_log", []),
+                "sources": [],
+                "validation_status_info": (job.stage_telemetry or {}).get("validation_status"),
+                "research_summary": {
+                    "partial": True,
+                    "raw_discovered": 0,
+                    "verified": 0,
+                    "uncertain": 0,
+                    "rejected": 0,
+                    "duplicates": 0,
+                },
+            }
+        return None
 
     def list_active_jobs(self) -> List[Dict[str, Any]]:
         with self._jobs_lock:
@@ -1145,7 +1457,12 @@ class ResearchJobManager(_ManagerBaseMixin):
                     job.progress = min(0.95, max(0.10, pct))
                     job.elapsed_time_sec = round(time.time() - (job.started_at or job.created_at), 2)
                     if meta and isinstance(meta, dict):
-                        job.stage_telemetry.update(meta)
+                        meta_copy = dict(meta)
+                        partial_snap = meta_copy.pop("partial_results", None)
+                        if isinstance(partial_snap, dict):
+                            job.partial_results = partial_snap
+                        if meta_copy:
+                            job.stage_telemetry.update(meta_copy)
                     job.stage_telemetry["validation_status"] = VLMViewpointClassifier.get_service_status()
 
             pipeline_manager = ScrapingPipelineManager()
@@ -1293,6 +1610,7 @@ class ResearchJobManager(_ManagerBaseMixin):
                 # CR1-078: Persist durably BEFORE flipping in-memory state to COMPLETED
                 self._persist_job(job, raise_on_error=True, status_override=next_status)
                 job.status = next_status
+                _invalidate_timing_baseline_cache()
 
         except Exception as e:
             cls_info = classify_error(e)
@@ -1376,6 +1694,16 @@ class GenerationJobManager(_ManagerBaseMixin):
                         "reference_image": job.reference_image,
                         "num_inference_steps": job.num_inference_steps,
                         "guidance_scale": job.guidance_scale,
+                    },
+                    "telemetry": {
+                        "cold_warm_mode": job.cold_warm_mode,
+                        "profile_id": job.profile_id,
+                        "model_loaded_at": job.model_loaded_at,
+                        "model_load_sec": (
+                            round(job.model_loaded_at - job.started_at, 2)
+                            if (job.model_loaded_at and job.started_at and job.model_loaded_at >= job.started_at)
+                            else None
+                        ),
                     },
                     "result": job.result,
                     "created_at": job.created_at,
@@ -1617,13 +1945,23 @@ class GenerationJobManager(_ManagerBaseMixin):
                 return self._jobs[jid]
             return None
 
+    def _active_remaining_sec(self) -> Optional[float]:
+        active = self._active_job
+        if not active or active.status != UnifiedJobStatus.RUNNING.value:
+            return None
+        eta_info = active.to_dict(queue_position=0, db=self._db).get("eta") or {}
+        if eta_info.get("reliable") and eta_info.get("estimated_remaining_sec") is not None:
+            return float(eta_info["estimated_remaining_sec"])
+        return None
+
     def get_job_status(self, identifier: str) -> Optional[Dict[str, Any]]:
         with self._jobs_lock:
             job = self.get_job(identifier)
             if not job:
                 return None
             pos = (self._queue.index(job) + 1) if (job.status == UnifiedJobStatus.QUEUED.value and job in self._queue) else 0
-            return job.to_dict(queue_position=pos)
+            act_rem = self._active_remaining_sec() if pos > 0 else None
+            return job.to_dict(queue_position=pos, db=self._db, active_job_remaining_sec=act_rem)
 
     def cancel_job(self, identifier: str) -> bool:
         with self._jobs_lock:
@@ -1730,7 +2068,9 @@ class GenerationJobManager(_ManagerBaseMixin):
 
                     def _on_prog(phase: str, pct: float):
                         job.current_phase = phase
-                        job.progress = pct
+                        job.progress = min(0.99, float(pct or 0.0))
+                        if job.model_loaded_at is None and _is_inference_phase_started("zero123plus", phase, pct):
+                            job.model_loaded_at = time.time()
 
                     sub = run_supervised_subprocess(
                         cmd,
@@ -1789,6 +2129,7 @@ class GenerationJobManager(_ManagerBaseMixin):
                     # CR1-078: Durable DB write before flipping state to COMPLETED
                     self._persist_job(job, raise_on_error=True, status_override=next_status)
                     job.status = next_status
+                    _invalidate_timing_baseline_cache()
 
         except _WorkerCancelledError as cancel_exc:
             with self._jobs_lock:
@@ -1885,6 +2226,16 @@ class ReconstructionQueueManager(_ManagerBaseMixin):
                     "recoverable": job.recoverable,
                     "payload": {"reference_image": job.reference_image},
                     "metadata": job.product_metadata,
+                    "telemetry": {
+                        "cold_warm_mode": job.cold_warm_mode,
+                        "profile_id": (job.product_metadata or {}).get("profile_id"),
+                        "model_loaded_at": job.model_loaded_at,
+                        "model_load_sec": (
+                            round(job.model_loaded_at - job.started_at, 2)
+                            if (job.model_loaded_at and job.started_at and job.model_loaded_at >= job.started_at)
+                            else None
+                        ),
+                    },
                     "result": job.result,
                     "created_at": job.created_at,
                     "started_at": job.started_at,
@@ -2233,14 +2584,24 @@ class ReconstructionQueueManager(_ManagerBaseMixin):
                 return self._jobs[job_id]
             return None
 
+    def _active_remaining_sec(self) -> Optional[float]:
+        active = self._active_job
+        if not active or active.status != UnifiedJobStatus.RUNNING.value:
+            return None
+        eta_info = active.to_dict(queue_position=0, db=self._db).get("eta") or {}
+        if eta_info.get("reliable") and eta_info.get("estimated_remaining_sec") is not None:
+            return float(eta_info["estimated_remaining_sec"])
+        return None
+
     def get_queue_status(self) -> Dict[str, Any]:
         with self._queue_lock:
+            act_rem = self._active_remaining_sec()
             queued_jobs = [
-                j.to_dict(queue_position=idx + 1)
+                j.to_dict(queue_position=idx + 1, db=self._db, active_job_remaining_sec=act_rem)
                 for idx, j in enumerate(self._queue)
                 if j.status == UnifiedJobStatus.QUEUED.value
             ]
-            active_job_dict = self._active_job.to_dict(queue_position=0) if self._active_job else None
+            active_job_dict = self._active_job.to_dict(queue_position=0, db=self._db) if self._active_job else None
             gpu_status = get_gpu_resource_manager().get_status()
             return {
                 "active_job": active_job_dict,
@@ -2259,7 +2620,8 @@ class ReconstructionQueueManager(_ManagerBaseMixin):
             pos = 0
             if job.status == UnifiedJobStatus.QUEUED.value and job in self._queue:
                 pos = self._queue.index(job) + 1
-            out = job.to_dict(queue_position=pos)
+            act_rem = self._active_remaining_sec() if pos > 0 else None
+            out = job.to_dict(queue_position=pos, db=self._db, active_job_remaining_sec=act_rem)
             out["attempts"] = self._db.get_attempt_history(job.root_job_id)
             return out
 
@@ -2289,6 +2651,7 @@ class ReconstructionQueueManager(_ManagerBaseMixin):
                 "product_name": job.product_name,
                 "reference_image": effective_ref,
                 "approved_views": meta.get("approved_views") or meta.get("multi_view_images") or [],
+                "allow_generated_views": bool(meta.get("allow_generated_views", False)),
                 "output_glb_path": str(output_glb_path),
                 "engine": job.engine,
             },
@@ -2317,7 +2680,9 @@ class ReconstructionQueueManager(_ManagerBaseMixin):
 
         def _on_prog(phase: str, pct: float):
             job.current_phase = phase
-            job.progress = pct
+            job.progress = min(0.99, float(pct or 0.0))
+            if job.model_loaded_at is None and _is_inference_phase_started("reconstruction", phase, pct):
+                job.model_loaded_at = time.time()
             self._persist_job(job)
 
         stall_limit = float(os.environ.get("YATZAR_RECONSTRUCT_STALL_TIMEOUT_SEC", "1800") or "1800")
@@ -2502,7 +2867,10 @@ class ReconstructionQueueManager(_ManagerBaseMixin):
                 else:
                     def progress_callback(phase: str, pct: float):
                         job.current_phase = phase
-                        job.progress = pct
+                        job.progress = min(0.99, float(pct or 0.0))
+                        job.cold_warm_mode = "warm_in_process"
+                        if job.model_loaded_at is None and _is_inference_phase_started("reconstruction", phase, pct):
+                            job.model_loaded_at = time.time()
                         logger.info(f"[PIXAL3D PROGRESS {job.job_id}] {phase} ({int(pct*100)}%)")
 
                     result = service.generate_3d_asset(
@@ -2606,6 +2974,10 @@ class ReconstructionQueueManager(_ManagerBaseMixin):
                     "reference_viewpoint": result.get("reference_viewpoint") or meta.get("reference_viewpoint"),
                     "manual_overrides": result.get("manual_overrides") or meta.get("manual_overrides") or [],
                     "input_lineage": result.get("input_lineage") or {},
+                    "cleanup_preview": result.get("cleanup_preview"),
+                    "cleanup_comparisons": result.get("cleanup_comparisons") or (
+                        [result["cleanup_preview"]] if result.get("cleanup_preview") else []
+                    ),
                     "telemetry": {
                         **(result.get("telemetry") or {}),
                         "device_telemetry": get_device_telemetry(),
@@ -2668,6 +3040,16 @@ class ReconstructionQueueManager(_ManagerBaseMixin):
                         "recoverable": False,
                         "payload": {"reference_image": job.reference_image},
                         "metadata": job.product_metadata,
+                        "telemetry": {
+                            "cold_warm_mode": job.cold_warm_mode,
+                            "profile_id": (job.product_metadata or {}).get("profile_id"),
+                            "model_loaded_at": job.model_loaded_at,
+                            "model_load_sec": (
+                                round(job.model_loaded_at - job.started_at, 2)
+                                if (job.model_loaded_at and job.started_at and job.model_loaded_at >= job.started_at)
+                                else None
+                            ),
+                        },
                         "result": pending_result,
                         "created_at": job.created_at,
                         "started_at": job.started_at,
@@ -2701,6 +3083,7 @@ class ReconstructionQueueManager(_ManagerBaseMixin):
                     job.progress = 1.0
                     job.generation_time_sec = actual_gen_sec
                     job.status = next_status
+                _invalidate_timing_baseline_cache()
                 logger.info(f"[GPU RECONSTRUCTION COMPLETE] Job {job.job_id} generated in {job.generation_time_sec}s")
             else:
                 with self._queue_lock:

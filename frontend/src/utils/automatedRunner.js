@@ -253,9 +253,32 @@ export function buildIdleAutomatedWorkflowsForProduct(product) {
   const hasWf3 = Boolean(product?.directModelUrl);
   const hasWf4 = Boolean(product?.modelUrl);
   const scraped = Array.isArray(product?.scrapedImages) ? product.scrapedImages : [];
+  const saved = (product?.automatedResults && typeof product.automatedResults === 'object')
+    ? product.automatedResults
+    : {};
+
+  const mergeSaved = (key, fallbackObj) => {
+    const prev = saved[key];
+    if (!prev || typeof prev !== 'object') return fallbackObj;
+    const prevSt = String(prev.status || '').toUpperCase();
+    // Never leave an orphaned spinner from a dead browser session on reload
+    const safeStatus = ['COMPLETED', 'FAILED', 'PAUSED', 'INSUFFICIENT_VIEWS', 'CANCELLED', 'INTERRUPTED', 'NOT_STARTED'].includes(prevSt)
+      ? prevSt
+      : fallbackObj.status;
+    return {
+      ...fallbackObj,
+      ...prev,
+      status: safeStatus,
+      progress: safeStatus === 'COMPLETED' ? 100 : (safeStatus === 'IDLE' ? fallbackObj.progress : (prev.progress || 0)),
+      views: Array.isArray(prev.views) && prev.views.length > 0 ? prev.views : fallbackObj.views,
+      modelUrl: prev.modelUrl || fallbackObj.modelUrl,
+      meshStats: prev.meshStats || fallbackObj.meshStats,
+      scrapedImages: scraped.length > 0 ? scraped : (Array.isArray(prev.scrapedImages) ? prev.scrapedImages : []),
+    };
+  };
 
   return {
-    wf1: {
+    wf1: mergeSaved('wf1', {
       id: 'img2img_direct',
       name: 'Image → Image (No Scraping)',
       badge: 'DIFFUSION ONLY',
@@ -264,10 +287,12 @@ export function buildIdleAutomatedWorkflowsForProduct(product) {
       progress: hasWf1 ? 100 : 0,
       durationSec: 0,
       views: hasWf1 ? product.generatedViews : [],
+      passedReferences: [],
+      job: null,
       error_code: null,
       error: null,
-    },
-    wf2: {
+    }),
+    wf2: mergeSaved('wf2', {
       id: 'img2img_scraped',
       name: 'Image → Image (With Scraping)',
       badge: 'RESEARCH + ZERO123++',
@@ -275,16 +300,23 @@ export function buildIdleAutomatedWorkflowsForProduct(product) {
       status: hasWf2 ? 'COMPLETED' : 'IDLE',
       progress: hasWf2 ? 100 : 0,
       durationSec: 0,
+      researchDurationSec: product?.research_duration_sec || 0,
+      synthesisDurationSec: 0,
+      researchJobId: null,
+      generationJobId: null,
+      researchJob: null,
+      generationJob: null,
       scrapedImages: scraped,
       views: wf2Views,
       authenticCount: scraped.filter((i) => (i?.validation_status || i?.status) === 'VERIFIED').length,
       candidateCount: scraped.length,
       anchorCandidate: null,
+      passedReferences: [],
       pauseReason: null,
       error_code: null,
       error: null,
-    },
-    wf3: {
+    }),
+    wf3: mergeSaved('wf3', {
       id: 'img23d_direct',
       name: 'Image → 3D (No Scraping)',
       badge: 'SINGLE-VIEW 3D',
@@ -294,24 +326,47 @@ export function buildIdleAutomatedWorkflowsForProduct(product) {
       durationSec: 0,
       modelUrl: hasWf3 ? product.directModelUrl : null,
       meshStats: hasWf3 ? product.directMeshStats : null,
+      passedReferences: [],
+      job: null,
       error_code: null,
       error: null,
-    },
-    wf4: {
+    }),
+    wf4: mergeSaved('wf4', {
       id: 'img23d_scraped',
       name: 'Image → 3D (With Scraping)',
       badge: 'MULTI-VIEW PRODUCTION',
       desc: 'Multi-view real reference alignment and Pixal3D sequential worker reconstruction.',
       status: hasWf4 ? 'COMPLETED' : 'IDLE',
       progress: hasWf4 ? 100 : 0,
-      durationSec: 0,
+      durationSec: product?.reconstruction_duration_sec || 0,
       modelUrl: hasWf4 ? product.modelUrl : null,
       meshStats: hasWf4 ? product.meshStats : null,
       telemetry: hasWf4 ? (product.reconstructionTelemetry || null) : null,
       qaWarnings: hasWf4 ? (product.qaWarnings || []) : [],
+      passedReferences: [],
+      job: null,
       error_code: null,
       error: null,
-    },
+    }),
+    wf5: mergeSaved('wf5', {
+      id: 'sv3d_to_mv3d',
+      name: '3D → Snapshots → Multi-View 3D',
+      badge: '3D RE-PROJECTION (NO SCRAPING)',
+      desc: 'Auto-renders 4 canonical views (Front, Right, Back, Left) from Single-View 3D GLB and reconstructs Multi-View Pixal3D.',
+      status: product?.wf5ModelUrl ? 'COMPLETED' : 'IDLE',
+      progress: product?.wf5ModelUrl ? 100 : 0,
+      durationSec: 0,
+      baseModelUrl: product?.directModelUrl || null,
+      snapshotViews: Array.isArray(product?.wf5SnapshotViews) ? product.wf5SnapshotViews : [],
+      modelUrl: product?.wf5ModelUrl || null,
+      meshStats: product?.wf5MeshStats || null,
+      telemetry: null,
+      qaWarnings: [],
+      passedReferences: [],
+      job: null,
+      error_code: null,
+      error: null,
+    }),
   };
 }
 
@@ -328,13 +383,14 @@ export function summarizeAutomatedRunOutcomes(
   totalDurationSec = 0,
   { backendUnreachable = false, backendError = null } = {}
 ) {
-  const keys = ['wf1', 'wf2', 'wf3', 'wf4'];
+  const keys = Object.keys(workflows || {}).filter((k) => ['wf1', 'wf2', 'wf3', 'wf4', 'wf5'].includes(k));
+  const evalKeys = keys.length > 0 ? keys : ['wf1', 'wf2', 'wf3', 'wf4', 'wf5'];
   let succeeded = 0;
   let failed = 0;
   let paused = 0;
   let notStarted = 0;
 
-  for (const k of keys) {
+  for (const k of evalKeys) {
     const bucket = classifyWorkflowOutcomeStatus(workflows?.[k]?.status);
     if (bucket === 'succeeded') succeeded += 1;
     else if (bucket === 'failed') failed += 1;
@@ -343,7 +399,7 @@ export function summarizeAutomatedRunOutcomes(
   }
 
   return {
-    total: keys.length,
+    total: evalKeys.length,
     succeeded,
     failed,
     paused,
@@ -365,7 +421,7 @@ export function formatAutomatedRunNotification(summary) {
   if (summary.succeeded === summary.total && summary.failed === 0 && summary.paused === 0 && summary.notStarted === 0) {
     return {
       level: 'success',
-      message: `4-Workflow automated run complete in ${summary.totalDurationSec}s! (${countsText})`,
+      message: `${summary.total}-Workflow automated run complete in ${summary.totalDurationSec}s! (${countsText})`,
     };
   }
   if (summary.failed > 0 && summary.succeeded === 0) {
@@ -385,6 +441,22 @@ export function formatAutomatedRunNotification(summary) {
  * Prevents deleted products from resurrecting across browser reloads, multi-tab deletes,
  * or stale localStorage hydration.
  */
+function hasMeaningfulProductProgress(p) {
+  if (!p || typeof p !== 'object') return false;
+  return Boolean(
+    (p.name && p.name.trim()) ||
+    (p.modelNumber && p.modelNumber.trim()) ||
+    (p.thumbnail && p.thumbnail.trim()) ||
+    (p.seed_image && p.seed_image.trim()) ||
+    (Array.isArray(p.scrapedImages) && p.scrapedImages.length > 0) ||
+    (Array.isArray(p.generatedViews) && p.generatedViews.length > 0) ||
+    (Array.isArray(p.wf2GeneratedViews) && p.wf2GeneratedViews.length > 0) ||
+    p.modelUrl ||
+    p.directModelUrl ||
+    p.automatedResults
+  );
+}
+
 export function reconcileProductsWithBackend({
   localProducts = [],
   serverProducts = [],
@@ -408,8 +480,11 @@ export function reconcileProductsWithBackend({
   for (const local of (Array.isArray(localProducts) ? localProducts : [])) {
     if (!local?.id || tombstoneSet.has(local.id)) continue;
     if (serverIds.has(local.id)) {
-      byId.set(local.id, { ...byId.get(local.id), ...local });
-    } else if (local._unsyncedDraft === true) {
+      const srv = byId.get(local.id);
+      const srvTs = Number(srv?.updated_at || 0);
+      const locTs = Number(local?.updated_at || 0);
+      byId.set(local.id, srvTs > locTs ? { ...local, ...srv } : { ...srv, ...local });
+    } else if (local._unsyncedDraft === true || hasMeaningfulProductProgress(local)) {
       byId.set(local.id, local);
     }
   }

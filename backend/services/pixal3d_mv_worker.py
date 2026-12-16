@@ -85,9 +85,13 @@ def build_camera_matrix_from_azimuth(azimuth_deg: float, elevation_deg: float = 
     Builds a 4x4 camera-to-world matrix following the Blender/NeRF convention:
     Z-up world, camera looks toward origin (-Z in camera frame) with +Y up.
     """
-    # Use exact canonical matrix if matching standard azimuth
+    # Use exact canonical matrix only for equatorial (0 deg elevation) standard azimuths
     normalized_azim = round(float(azimuth_deg) % 360.0, 1)
-    if normalized_azim in CANONICAL_TRANSFORMS and abs(distance - 3.1192) < 0.01:
+    if (
+        normalized_azim in CANONICAL_TRANSFORMS
+        and abs(float(elevation_deg)) < 1e-3
+        and abs(distance - 3.1192) < 0.01
+    ):
         return np.array(CANONICAL_TRANSFORMS[normalized_azim], dtype=np.float32)
 
     azim_rad = math.radians(azimuth_deg)
@@ -147,7 +151,14 @@ def resolve_candidate_viewpoint_angle(img_data: Dict[str, Any], default_idx: Opt
     match = re.search(r'(\d+)\s*(?:°|deg)', angle_str)
     if match:
         return float(match.group(1)) % 360.0
+    gen_match = re.search(r'(?:front|right|rear|back|left|azim|oblique)_(\d+)', angle_str)
+    if gen_match:
+        return float(gen_match.group(1)) % 360.0
 
+    if "top_right_corner" in angle_str:
+        return 45.0
+    if "top_left_corner" in angle_str:
+        return 315.0
     if "front" in angle_str or "canonical" in angle_str:
         return 0.0
     elif "right" in angle_str or "90" in angle_str:
@@ -310,7 +321,8 @@ class Pixal3DMVSequentialWorker:
         approved_images: List[Union[str, Path, Image.Image, Dict[str, Any]]],
         primary_reference: Optional[Union[str, Path, Image.Image]] = None,
         target_dir: Optional[Path] = None,
-        require_min_unique_views: int = 2
+        require_min_unique_views: int = 2,
+        allow_generated_views: bool = False,
     ) -> Dict[str, Any]:
         """
         Parses approved reference images (preferring prepared images while preserving lineage),
@@ -326,7 +338,12 @@ class Pixal3DMVSequentialWorker:
         non_dict_items = [item for item in approved_images if not isinstance(item, dict)]
 
         if dict_items and not non_dict_items:
-            readiness = validate_multiview_set(dict_items, strict_eligibility=True)
+            eff_allow_gen = bool(allow_generated_views)
+            readiness = validate_multiview_set(
+                dict_items,
+                allow_generated_views=eff_allow_gen,
+                strict_eligibility=True,
+            )
             if not readiness["ready"]:
                 raise ValueError(
                     f"Multi-View readiness validation failed ({','.join(readiness['reasons'])}): {readiness['summary_message']}"
@@ -461,6 +478,7 @@ class Pixal3DMVSequentialWorker:
             else:
                 raise ValueError(f"Unsupported image input type: {type(resolved_src)}")
 
+            raw_before_img = pil_img.copy()
             alpha_arr = np.array(pil_img.getchannel(3))
             segmented_by_rembg = False
             if np.all(alpha_arr >= 254):
@@ -470,6 +488,16 @@ class Pixal3DMVSequentialWorker:
                     rembg_session = rembg.new_session("u2net", providers=["CPUExecutionProvider"])
                 pil_img = rembg.remove(pil_img.convert("RGB"), session=rembg_session).convert("RGBA")
                 segmented_by_rembg = True
+
+            try:
+                from services.image_preparation_service import sanitize_foreground_rgba_artifacts
+            except ImportError:
+                from backend.services.image_preparation_service import sanitize_foreground_rgba_artifacts
+            pil_img, mv_sanitize = sanitize_foreground_rgba_artifacts(pil_img)
+            if mv_sanitize.get("removed_count", 0) > 0:
+                logger.info(
+                    f"[PIXAL3D MV] View {v_idx} ({v['name']}) sanitized: {mv_sanitize.get('notes')}"
+                )
 
             seg_report = validate_multiview_segmented_rgba(pil_img, view_name=v["name"])
 
@@ -487,8 +515,10 @@ class Pixal3DMVSequentialWorker:
             prepared_raw_views.append({
                 "v_idx": v_idx,
                 "v": v,
+                "raw_before_img": raw_before_img,
                 "pil_img": pil_img,
                 "segmented_by_rembg": segmented_by_rembg,
+                "mv_sanitize": mv_sanitize,
                 "seg_report": seg_report,
                 "max_fit_h": float(max_fit_h),
                 "elevation": float(v.get("elevation") or 0.0),
@@ -510,8 +540,16 @@ class Pixal3DMVSequentialWorker:
                     f"Equatorial vertical scale ratio {scale_consistency_ratio:.3f} too disparate to harmonize cleanly without shrinking views; check view framing."
                 )
 
+        try:
+            from services.image_preparation_service import save_cleanup_preview_pair
+        except ImportError:
+            from backend.services.image_preparation_service import save_cleanup_preview_pair
+
         frames = []
         view_lineage = []
+        cleanup_comparisons = []
+        raw_session_prefix = target_dir.parent.name if target_dir.parent.name else f"mv_{int(time.time())}"
+        session_prefix = raw_session_prefix[:60]
         for pv in prepared_raw_views:
             v_idx = pv["v_idx"]
             v = pv["v"]
@@ -530,6 +568,23 @@ class Pixal3DMVSequentialWorker:
             img_path = target_dir / file_name
             pil_norm.save(img_path, format="PNG")
 
+            cleanup_pair: Optional[Dict[str, Any]] = None
+            try:
+                cleanup_pair = save_cleanup_preview_pair(
+                    prefix=f"mv_{session_prefix}_v{v_idx:02d}",
+                    before_img=pv["raw_before_img"],
+                    after_img=pil_norm,
+                    sanitization=pv.get("mv_sanitize") or {},
+                    crop_bbox=framing_report.get("crop_bbox"),
+                    stage=f"Pixal3D Multi-View Cleanup ({v['name']})",
+                    segmented_by_rembg=pv["segmented_by_rembg"],
+                    label=f"View #{v_idx + 1} · {v['name']} ({v['angle']}°)",
+                    view_name=v["name"],
+                )
+                cleanup_comparisons.append(cleanup_pair)
+            except Exception as cp_err:
+                logger.warning(f"[PIXAL3D MV] Non-fatal cleanup preview write warning for view {v_idx}: {cp_err}")
+
             c2w = build_camera_matrix_from_azimuth(
                 v["angle"],
                 elevation_deg=pv["elevation"],
@@ -547,6 +602,8 @@ class Pixal3DMVSequentialWorker:
                 "view_file": file_name,
                 "view_index": v_idx,
                 "segmented_by_rembg": pv["segmented_by_rembg"],
+                "sanitization": pv.get("mv_sanitize") or {},
+                "cleanup_preview": cleanup_pair,
                 "segmentation_validation": pv["seg_report"],
                 "framing_normalization": framing_report,
             })
@@ -574,6 +631,8 @@ class Pixal3DMVSequentialWorker:
             "unique_input_count": unique_input_count,
             "view_names": [f["name"] for f in frames],
             "view_lineage": view_lineage,
+            "cleanup_preview": cleanup_comparisons[0] if cleanup_comparisons else None,
+            "cleanup_comparisons": cleanup_comparisons,
             "transforms_path": str(transforms_path),
             "camera_convention": {
                 "fov_rad": CANONICAL_MV_FOV_RAD,
@@ -608,6 +667,7 @@ class Pixal3DMVSequentialWorker:
         progress_callback: Optional[Callable[[str, float], None]] = None,
         cancellation_check: Optional[Callable[[], bool]] = None,
         release_gpu_callback: Optional[Callable[[], None]] = None,
+        allow_generated_views: bool = False,
     ) -> Dict[str, Any]:
         """
         Executes genuine end-to-end multi-view reconstruction sequentially.
@@ -629,7 +689,8 @@ class Pixal3DMVSequentialWorker:
         input_meta = self.prepare_multiview_inputs(
             approved_images=approved_images,
             primary_reference=primary_reference,
-            target_dir=session_dir / "views"
+            target_dir=session_dir / "views",
+            allow_generated_views=bool(allow_generated_views),
         )
         views_dir = input_meta["views_dir"]
         logger.info(f"[PIXAL3D MV WORKER] Prepared {input_meta['num_views']} views in {views_dir}")
@@ -759,6 +820,8 @@ class Pixal3DMVSequentialWorker:
             "unique_input_count": input_meta.get("unique_input_count", input_meta["num_views"]),
             "view_names": input_meta["view_names"],
             "view_lineage": input_meta.get("view_lineage", []),
+            "cleanup_preview": input_meta.get("cleanup_preview"),
+            "cleanup_comparisons": input_meta.get("cleanup_comparisons", []),
             "cleanup_stats": cleanup_stats,
             "mesh_telemetry": {
                 "vertices": cleanup_stats["after"]["vertices"],

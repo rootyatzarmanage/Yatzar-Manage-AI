@@ -80,3 +80,16 @@
 .dark .dark\:hover\:bg-\[\#172449\]:hover {
   background-color: #1A253E !important;
 }
+
+@keyframes yatzar-cube-rotate {
+  0% {
+    transform: rotateX(-24deg) rotateY(0deg);
+  }
+  100% {
+    transform: rotateX(-24deg) rotateY(360deg);
+  }
+}
+
+.yatzar-cube-3d {
+  animation: yatzar-cube-rotate 7s linear infinite;
+}

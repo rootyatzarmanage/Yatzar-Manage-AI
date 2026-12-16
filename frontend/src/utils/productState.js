@@ -78,6 +78,7 @@ export function createCleanProduct(customId = null) {
     directMeshStats: null,
     reconstructionDuration: null,
     workflowMode: 'img23d_scraped',
+    pipelineMode: 'single',
     generatedViews: [],
     wf2GeneratedViews: [],
     wf2Completed: false,
@@ -191,7 +192,13 @@ export function computeStageStates(activeProduct, activeResearchJob, activeRecon
   const recStatus = String(activeReconstructionJob?.status || '').toUpperCase();
   const isReconRunning = POLLING_ACTIVE_STATUSES.has(recStatus);
   const isReconFailed = ['FAILED', 'INTERRUPTED', 'DISCONNECTED'].includes(recStatus);
-  const hasModel = Boolean(activeProduct.modelUrl || activeProduct.model_3d);
+  const hasModel = Boolean(
+    activeProduct.modelUrl ||
+    activeProduct.model_3d ||
+    activeProduct.directModelUrl ||
+    activeProduct.automatedResults?.wf4?.modelUrl ||
+    activeProduct.automatedResults?.wf3?.modelUrl
+  );
 
   let stage3;
   if (isReconRunning) {
@@ -313,6 +320,25 @@ export const defaultAutomatedRunState = {
       meshStats: null,
       telemetry: null,
       qaWarnings: [],
+      error_code: null,
+      error: null,
+    },
+    wf5: {
+      id: 'sv3d_to_mv3d',
+      name: '3D → Snapshots → Multi-View 3D',
+      badge: '3D RE-PROJECTION (NO SCRAPING)',
+      desc: 'Auto-renders 4 canonical views (Front, Right, Back, Left) from Single-View 3D GLB and reconstructs Multi-View Pixal3D.',
+      status: 'IDLE',
+      progress: 0,
+      durationSec: 0,
+      baseModelUrl: null,
+      snapshotViews: [],
+      modelUrl: null,
+      meshStats: null,
+      telemetry: null,
+      qaWarnings: [],
+      passedReferences: [],
+      job: null,
       error_code: null,
       error: null,
     },

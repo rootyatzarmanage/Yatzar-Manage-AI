@@ -33,16 +33,33 @@ class ReadinessStatus(str, Enum):
 CANONICAL_SLOT_MAP: Dict[str, Tuple[str, float, float]] = {
     "FRONT": ("FRONT_0", 0.0, 0.0),
     "CANONICAL": ("FRONT_0", 0.0, 0.0),
+    "FRONT_30": ("GEN_AZIM_30", 30.0, 20.0),
     "RIGHT": ("RIGHT_90", 90.0, 0.0),
     "RIGHT_SIDE": ("RIGHT_90", 90.0, 0.0),
+    "RIGHT_90": ("RIGHT_90", 90.0, -10.0),
+    "REAR_150": ("GEN_AZIM_150", 150.0, 20.0),
     "BACK": ("BACK_180", 180.0, 0.0),
     "REAR": ("BACK_180", 180.0, 0.0),
+    "BACK_210": ("GEN_AZIM_210", 210.0, -10.0),
     "LEFT": ("LEFT_270", 270.0, 0.0),
     "LEFT_SIDE": ("LEFT_270", 270.0, 0.0),
+    "LEFT_270": ("LEFT_270", 270.0, 20.0),
+    "FRONT_330": ("GEN_AZIM_330", 330.0, -10.0),
     "THREE_QUARTER": ("OBLIQUE_45", 45.0, 0.0),
     "ISOMETRIC": ("OBLIQUE_45", 45.0, 0.0),
+    "TOP_RIGHT_CORNER": ("OBLIQUE_45", 45.0, 30.0),
+    "TOP_LEFT_CORNER": ("OBLIQUE_315", 315.0, 30.0),
     "TOP": ("TOP_ELEV_75", 0.0, 75.0),
     "BOTTOM": ("BOTTOM_ELEV_-75", 0.0, -75.0),
+}
+
+ZERO123_LABEL_ALIASES: Dict[str, str] = {
+    "FRONT_/_30°_RIGHT": "FRONT_30",
+    "RIGHT_PROFILE_(90°)": "RIGHT_90",
+    "REAR_/_150°_RIGHT": "REAR_150",
+    "BACK_/_210°_LEFT": "BACK_210",
+    "LEFT_PROFILE_(270°)": "LEFT_270",
+    "FRONT_/_330°_LEFT": "FRONT_330",
 }
 
 ORTHOGONAL_COMPLEMENT_SLOTS = {"RIGHT_90", "BACK_180", "LEFT_270"}
@@ -50,9 +67,17 @@ ORTHOGONAL_COMPLEMENT_SLOTS = {"RIGHT_90", "BACK_180", "LEFT_270"}
 
 def normalize_viewpoint_label(raw_val: Any) -> str:
     txt = str(raw_val or "").strip().upper().replace("-", "_").replace(" ", "_")
+    if txt in ZERO123_LABEL_ALIASES:
+        return ZERO123_LABEL_ALIASES[txt]
     for suffix in ("_VIEW", "_PROFILE", "_ELEVATION"):
         if txt.endswith(suffix):
             txt = txt[: -len(suffix)]
+    if txt in ("FRONT_0", "CANONICAL_0"):
+        return "FRONT"
+    if txt in ("BACK_180", "REAR_180"):
+        return "BACK"
+    if txt in ("FRONT_30", "RIGHT_90", "REAR_150", "BACK_210", "LEFT_270", "FRONT_330", "TOP_RIGHT_CORNER", "TOP_LEFT_CORNER"):
+        return txt
     if txt in ("REAR", "BACKSIDE"):
         return "BACK"
     if txt in ("THREE_QUARTER", "3/4", "THREEQUARTER"):
@@ -104,13 +129,13 @@ def resolve_viewpoint_pose_record(candidate: Dict[str, Any]) -> Dict[str, Any]:
     # Zero123++ views resolve their pose from intended_viewpoint/generated_viewpoint.
     raw_vp_label = (
         c.get("verified_viewpoint")
+        or (c.get("intended_viewpoint") or c.get("generated_viewpoint") if is_generated else None)
         or c.get("view")
         or c.get("angle")
-        or (c.get("intended_viewpoint") or c.get("generated_viewpoint") if is_generated else None)
         or "UNKNOWN"
     )
     effective_vp = user_corrected_vp if manual_corrected else normalize_viewpoint_label(raw_vp_label)
-    conf = float(c.get("viewpoint_confidence") or c.get("view_confidence") or (0.95 if manual_corrected else 0.0))
+    conf = float(c.get("viewpoint_confidence") or c.get("view_confidence") or (0.95 if manual_corrected else (0.85 if is_generated else 0.0)))
 
     if manual_corrected:
         pose_source = "user_manual_correction"
@@ -121,9 +146,10 @@ def resolve_viewpoint_pose_record(candidate: Dict[str, Any]) -> Dict[str, Any]:
 
     # Explicit degree override (e.g. calibrated turntable or Zero123++ synthetic azimuth)
     explicit_azim: Optional[float] = None
-    if "azimuth_deg" in c and c["azimuth_deg"] is not None:
+    raw_azim_val = c.get("azimuth_deg") if c.get("azimuth_deg") is not None else (c.get("azimuth") if is_generated else None)
+    if raw_azim_val is not None:
         try:
-            explicit_azim = round(float(c["azimuth_deg"]) % 360.0, 2)
+            explicit_azim = round(float(raw_azim_val) % 360.0, 2)
         except (ValueError, TypeError):
             explicit_azim = None
 
@@ -137,7 +163,12 @@ def resolve_viewpoint_pose_record(candidate: Dict[str, Any]) -> Dict[str, Any]:
         canonical_slot = slot_name
         if azimuth_deg is None:
             azimuth_deg = default_azim
-        elevation_deg = float(c.get("elevation_deg")) if c.get("elevation_deg") is not None else default_elev
+        raw_elev_val = c.get("elevation_deg") if c.get("elevation_deg") is not None else (c.get("elevation") if is_generated else None)
+        elevation_deg = float(raw_elev_val) if raw_elev_val is not None else default_elev
+    elif is_generated and explicit_azim is not None:
+        canonical_slot = f"GEN_AZIM_{int(round(explicit_azim)) % 360}"
+        raw_elev_val = c.get("elevation_deg") if c.get("elevation_deg") is not None else c.get("elevation")
+        elevation_deg = float(raw_elev_val) if raw_elev_val is not None else 0.0
     elif effective_vp == "SIDE":
         if explicit_azim is not None and abs(explicit_azim - 90.0) < 1e-2:
             canonical_slot, azimuth_deg, elevation_deg = "RIGHT_90", 90.0, 0.0
@@ -175,6 +206,14 @@ def _file_content_md5(candidate: Dict[str, Any]) -> Optional[str]:
             except Exception:
                 continue
     return None
+
+
+def _base_product_id(pid: Any) -> str:
+    txt = str(pid or "").strip()
+    for suffix in ("_svmv", "_direct3d", "_mv", "_i2i"):
+        if txt.endswith(suffix):
+            return txt[: -len(suffix)]
+    return txt
 
 
 def validate_multiview_set(
@@ -235,7 +274,7 @@ def validate_multiview_set(
         if content_md5:
             seen_hashes.add(content_md5)
 
-        if target_product_id and c.get("product_id") and str(c.get("product_id")) != str(target_product_id):
+        if target_product_id and c.get("product_id") and _base_product_id(c.get("product_id")) != _base_product_id(target_product_id):
             identity_mismatch = True
         if str(c.get("product_match") or "").upper() == "DIFFERENT_PRODUCT":
             identity_mismatch = True
@@ -249,8 +288,8 @@ def validate_multiview_set(
 
         if strict_eligibility:
             # CR2-009: When synthetic views are explicitly opted into (allow_generated_views=True),
-            # only bypass the "requires_synthetic_opt_in" photo flag while still enforcing quality gate checks.
-            if pose_rec["is_generated"] and allow_generated_views and c.get("requires_synthetic_opt_in"):
+            # quality gate checks above govern admission cleanly rather than the real-photo Q1 flag.
+            if pose_rec["is_generated"] and allow_generated_views:
                 pass
             else:
                 q1 = (
@@ -309,8 +348,10 @@ def validate_multiview_set(
         if slot:
             slot_groups.setdefault(slot, []).append(v)
 
+    any_generated = any(v["_pose_record"]["is_generated"] for v in analyzed_views)
     front_views = slot_groups.get("FRONT_0", [])
-    if not front_views:
+    has_synth_anchor = bool(allow_generated_views and any_generated and len(slot_groups) >= 2)
+    if not front_views and not has_synth_anchor:
         reasons.append("MISSING_FRONT_ANCHOR")
         human_messages.append(
             "Pixal3D Multi-View requires Frame 0 to be a canonical FRONT (0°) anchor view. Add or designate a FRONT view."
@@ -325,7 +366,7 @@ def validate_multiview_set(
 
     # 3. Check orthogonal complementary viewpoint coverage
     present_complements = [s for s in slot_groups if s in ORTHOGONAL_COMPLEMENT_SLOTS]
-    if front_views and not present_complements:
+    if front_views and not present_complements and not (allow_generated_views and any_generated and len(slot_groups) >= 2):
         current_vps = [v["_pose_record"]["effective_viewpoint"] for v in analyzed_views]
         reasons.append("MISSING_ORTHOGONAL_COMPLEMENT")
         human_messages.append(
@@ -333,17 +374,34 @@ def validate_multiview_set(
             f"Current set contains {' + '.join(current_vps)}."
         )
 
-    # Order canonical views with FRONT_0 guaranteed as Frame 0!
-    slot_priority = {"FRONT_0": 0, "RIGHT_90": 1, "BACK_180": 2, "LEFT_270": 3, "OBLIQUE_45": 4, "TOP_ELEV_75": 5, "BOTTOM_ELEV_-75": 6}
+    # Order canonical views with FRONT_0 (or lowest Zero123++ synthetic azimuth) guaranteed as Frame 0!
+    slot_priority = {
+        "FRONT_0": 0,
+        "GEN_AZIM_30": 1,
+        "RIGHT_90": 2,
+        "GEN_AZIM_150": 3,
+        "BACK_180": 4,
+        "GEN_AZIM_210": 5,
+        "LEFT_270": 6,
+        "GEN_AZIM_330": 7,
+        "OBLIQUE_45": 8,
+        "OBLIQUE_315": 9,
+        "TOP_ELEV_75": 10,
+        "BOTTOM_ELEV_-75": 11,
+    }
     ordered_views = sorted(
         analyzed_views,
-        key=lambda v: slot_priority.get(v["_pose_record"]["canonical_slot"] or "", 99),
+        key=lambda v: (
+            slot_priority.get(v["_pose_record"]["canonical_slot"] or "", 50),
+            float(v["_pose_record"]["azimuth_deg"] if v["_pose_record"]["azimuth_deg"] is not None else 999.0),
+        ),
     )
 
     missing_slots = []
-    for req_s in ("FRONT_0", "RIGHT_90", "BACK_180", "LEFT_270"):
-        if req_s not in slot_groups:
-            missing_slots.append(req_s)
+    if not (allow_generated_views and any_generated):
+        for req_s in ("FRONT_0", "RIGHT_90", "BACK_180", "LEFT_270"):
+            if req_s not in slot_groups:
+                missing_slots.append(req_s)
 
     if reasons:
         status = ReadinessStatus.NOT_READY.value
@@ -354,11 +412,15 @@ def validate_multiview_set(
             v.get("calibrated_extrinsics") or v["_pose_record"]["pose_source"] == "zero123pp_canonical"
             for v in ordered_views
         )
-        if not all_calibrated:
+        if any_generated and allow_generated_views:
+            warnings.append(
+                "Using opted-in Zero123++ AI-generated orbital viewpoints; 3D quality depends on multi-view diffusion consistency."
+            )
+        elif not all_calibrated:
             warnings.append(
                 "Web photographs lack exact camera intrinsics/extrinsics; Pixal3D-MV projects using canonical equatorial poses (FOV=20°, dist=3.12). Expect possible shape erosion if framing/scale varies."
             )
-        if any(v["_pose_record"]["canonical_slot"] in ("OBLIQUE_45", "TOP_ELEV_75", "BOTTOM_ELEV_-75") for v in ordered_views):
+        if any(v["_pose_record"]["canonical_slot"] in ("OBLIQUE_45", "OBLIQUE_315", "TOP_ELEV_75", "BOTTOM_ELEV_-75") for v in ordered_views):
             warnings.append("Includes non-orthogonal oblique or top/bottom angle alongside canonical equatorial rig.")
 
         status = ReadinessStatus.READY_WITH_WARNING.value if warnings else ReadinessStatus.READY.value

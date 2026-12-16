@@ -43,6 +43,19 @@ class CreateProductRequest(BaseModel):
         return s
 
 
+class UpdateProductRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: Optional[str] = Field(default=None, max_length=300)
+    slug: Optional[str] = Field(default=None, max_length=200)
+    category: Optional[str] = Field(default=None, max_length=150)
+    modelNumber: Optional[str] = Field(default=None, max_length=120)
+    articleNumber: Optional[str] = Field(default=None, max_length=120)
+    brand: Optional[str] = Field(default=None, max_length=150)
+    prompt: Optional[str] = Field(default=None, max_length=4000)
+    status: Optional[str] = Field(default=None, max_length=80)
+
+
 class SynthesizeViewsRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 

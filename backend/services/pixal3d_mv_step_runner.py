@@ -115,6 +115,7 @@ def enforce_offline():
 def step_1_dino_extraction():
     enforce_offline()
     import torchvision.transforms as transforms
+    import torch.nn.functional as F
     from transformers import AutoModel
     from pixal3d.trainers.flow_matching.mixins.image_conditioned_proj import (
         compute_relative_calc_mat,
@@ -154,28 +155,37 @@ def step_1_dino_extraction():
     dino = AutoModel.from_pretrained(str(DINO_SNAPSHOT), local_files_only=True).cuda().eval()
     dino.requires_grad_(False)
     dino_ptr = next(dino.parameters()).data_ptr()
+    dino_layers = getattr(dino, "model", dino).layer
+    patch_dtype = dino.embeddings.patch_embeddings.weight.dtype
+
+    def extract_pixal3d_dino_features(img_tensor: torch.Tensor) -> torch.Tensor:
+        """Match official DinoV3ProjFeatureExtractor.extract_features (affine-free final LayerNorm)."""
+        x = norm_transform(img_tensor).to(patch_dtype)
+        hidden_states = dino.embeddings(x, bool_masked_pos=None)
+        position_embeddings = dino.rope_embeddings(x)
+        for layer_module in dino_layers:
+            hidden_states = layer_module(hidden_states, position_embeddings=position_embeddings)
+        return F.layer_norm(hidden_states, hidden_states.shape[-1:])
 
     with torch.no_grad():
         # 512 features for Stage 1 & 2 (chunked per view to guarantee bounded VRAM)
         z512_chunks = []
         for i in range(img512_flat.shape[0]):
-            s_out = dino(norm_transform(img512_flat[i:i + 1]))
-            s_z = s_out.last_hidden_state if hasattr(s_out, "last_hidden_state") else s_out[0]
+            s_z = extract_pixal3d_dino_features(img512_flat[i:i + 1])
             z512_chunks.append(s_z.cpu())
-            del s_out, s_z
+            del s_z
             torch.cuda.empty_cache()
         z512 = torch.cat(z512_chunks, dim=0)
-        zg = z512[0:1, :5]  # global condition [1, 5, 1024]
+        zg = z512[:, :5].mean(dim=0, keepdim=True)  # global condition averaged across views [1, 5, 1024]
         z_patches_512 = z512[:, 5:].reshape(B * V, 32, 32, 1024).contiguous()
         del z512, z512_chunks
 
         # 1024 features for Stage 3 & 4 (chunked per view to prevent quadratic self-attention blowup)
         z1024_chunks = []
         for i in range(img1024_flat.shape[0]):
-            s_out = dino(norm_transform(img1024_flat[i:i + 1]))
-            s_z = s_out.last_hidden_state if hasattr(s_out, "last_hidden_state") else s_out[0]
+            s_z = extract_pixal3d_dino_features(img1024_flat[i:i + 1])
             z1024_chunks.append(s_z.cpu())
-            del s_out, s_z
+            del s_z
             torch.cuda.empty_cache()
         z1024 = torch.cat(z1024_chunks, dim=0)
         z_patches_1024 = z1024[:, 5:].reshape(B * V, 64, 64, 1024).contiguous()
@@ -194,9 +204,9 @@ def step_1_dino_extraction():
             cmat_v = calc_mat[0, v:v + 1]
             cam_x_v = cam_x[0, v:v + 1]
             img_pts, depth, val_mask = project_points_to_image_batch(pts_v, cmat_v, cam_x_v, 512)
-            q_ndc = ((img_pts + 0.5) / 512 * 2 - 1).to(torch.bfloat16)
-            fmap_lr = z_patches_512[v:v + 1].cuda().permute(0, 3, 1, 2).to(torch.bfloat16)
-            zv = sample_features(fmap_lr, q_ndc).permute(0, 2, 1)
+            q_ndc = (img_pts + 0.5) / 512 * 2 - 1
+            fmap_lr = z_patches_512[v:v + 1].cuda().permute(0, 3, 1, 2).float()
+            zv = sample_features(fmap_lr, q_ndc).permute(0, 2, 1).to(torch.bfloat16)
             z_acc_s1 = zv if z_acc_s1 is None else z_acc_s1 + zv
         zp_s1 = (z_acc_s1 / V).to(torch.bfloat16).cpu()
 
@@ -401,13 +411,14 @@ def step_4a_proj_stage2():
         cmat_v = calc_mat[0, v:v + 1]
         cam_x_v = cam_x[0, v:v + 1]
         img_pts, depth, val_mask = project_points_to_image_batch(grid_pts, cmat_v, cam_x_v, 512)
-        q_ndc = ((img_pts + 0.5) / 512 * 2 - 1).to(torch.bfloat16)
+        q_ndc_fp32 = (img_pts + 0.5) / 512 * 2 - 1
+        q_ndc = q_ndc_fp32.to(torch.bfloat16)
 
         z_patch_v = z_patches_512[v:v + 1].cuda()
-        fmap_lr = z_patch_v.permute(0, 3, 1, 2).to(torch.bfloat16)
-        z_lr = sample_features(fmap_lr, q_ndc).permute(0, 2, 1)
+        fmap_lr = z_patch_v.permute(0, 3, 1, 2).float()
+        z_lr = sample_features(fmap_lr, q_ndc_fp32).permute(0, 2, 1).to(torch.bfloat16)
 
-        lr_bchw = z_patch_v.permute(0, 3, 1, 2).float()
+        lr_bchw = fmap_lr
         img_v = img512_cpu[v:v + 1].cuda().float()
         with torch.no_grad():
             hr_fmap = naf(img_v, lr_bchw, (64, 64)).to(torch.bfloat16)
@@ -619,13 +630,14 @@ def step_6a_proj_stage3():
         cmat_v = calc_mat[0, v:v + 1]
         cam_x_v = cam_x[0, v:v + 1]
         img_pts, depth, val_mask = project_points_to_image_batch(grid_pts, cmat_v, cam_x_v, 1024)
-        q_ndc = ((img_pts + 0.5) / 1024 * 2 - 1).to(torch.bfloat16)
+        q_ndc_fp32 = (img_pts + 0.5) / 1024 * 2 - 1
+        q_ndc = q_ndc_fp32.to(torch.bfloat16)
 
         z_patch_v = z_patches_1024[v:v + 1].cuda()
-        fmap_lr = z_patch_v.permute(0, 3, 1, 2).to(torch.bfloat16)
-        z_lr = sample_features(fmap_lr, q_ndc).permute(0, 2, 1)
+        fmap_lr = z_patch_v.permute(0, 3, 1, 2).float()
+        z_lr = sample_features(fmap_lr, q_ndc_fp32).permute(0, 2, 1).to(torch.bfloat16)
 
-        lr_bchw = z_patch_v.permute(0, 3, 1, 2).float()
+        lr_bchw = fmap_lr
         img_v = img1024_cpu[v:v + 1].cuda().float()
         with torch.no_grad():
             hr_fmap = naf(img_v, lr_bchw, (512, 512)).to(torch.bfloat16)
@@ -791,13 +803,14 @@ def step_7a_proj_stage4():
         cmat_v = calc_mat[0, v:v + 1]
         cam_x_v = cam_x[0, v:v + 1]
         img_pts, depth, val_mask = project_points_to_image_batch(grid_pts, cmat_v, cam_x_v, 1024)
-        q_ndc = ((img_pts + 0.5) / 1024 * 2 - 1).to(torch.bfloat16)
+        q_ndc_fp32 = (img_pts + 0.5) / 1024 * 2 - 1
+        q_ndc = q_ndc_fp32.to(torch.bfloat16)
 
         z_patch_v = z_patches_1024[v:v + 1].cuda()
-        fmap_lr = z_patch_v.permute(0, 3, 1, 2).to(torch.bfloat16)
-        z_lr = sample_features(fmap_lr, q_ndc).permute(0, 2, 1)
+        fmap_lr = z_patch_v.permute(0, 3, 1, 2).float()
+        z_lr = sample_features(fmap_lr, q_ndc_fp32).permute(0, 2, 1).to(torch.bfloat16)
 
-        lr_bchw = z_patch_v.permute(0, 3, 1, 2).float()
+        lr_bchw = fmap_lr
         img_v = img1024_cpu[v:v + 1].cuda().float()
         with torch.no_grad():
             hr_fmap = naf(img_v, lr_bchw, (1024, 1024)).to(torch.bfloat16)

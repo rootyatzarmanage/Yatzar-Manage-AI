@@ -11,6 +11,7 @@ import {
   hasDownstreamOutputs
 } from '../../utils/selectionState';
 import { validateMultiViewSet } from '../../utils/workflowPayloads';
+import ExecutionTimerBadge from '../common/ExecutionTimerBadge';
 import {
   Search,
   CheckCircle2,
@@ -780,10 +781,13 @@ export default function ScrapeStage() {
     cancelResearch,
     retryResearch,
     workflowMode,
+    pipelineMode,
+    setPipelineMode,
     switchResearchWorkflowMode,
     applyUserSelectionUpdate,
     resetSelectionToAi,
-    uploadReferenceForProduct
+    uploadReferenceForProduct,
+    runSingleAutomatedWorkflow
   } = useProducts();
 
   // Collapsible disclosure states (Rejected hidden by default per transparency spec)
@@ -1240,6 +1244,60 @@ export default function ScrapeStage() {
 
   return (
     <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-5">
+      {/* Focused 4-Workflow Demo Return Bar when curating WF4 Multi-View photos */}
+      {pipelineMode === 'automated' && (
+        <div className="tailadmin-card p-4 bg-brand-50/70 dark:bg-brand-950/30 border border-brand-300 dark:border-brand-700/60 rounded-2xl flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs">
+            <span className="font-bold text-brand-700 dark:text-brand-300 block">
+              4-Workflow Demo • Multi-View Reference Selection for Workflow 4
+            </span>
+            <span className="text-[#475569] dark:text-[#94A3B8]">
+              Select or upload 2+ distinct viewpoints below, then return directly to the 4-Workflow Comparison Dashboard.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                updateActiveProduct({
+                  selected_references: selectedList,
+                  approved_views: selectedList,
+                  best_reference: selectedList[0] || activeProduct?.best_reference,
+                  selected_reference: selectedList[0] || activeProduct?.selected_reference,
+                });
+                setPipelineMode('automated');
+                setCurrentStage(6);
+              }}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-[#131E3D] text-[#1C2434] dark:text-white border border-brand-300 dark:border-brand-700 hover:border-brand-500 cursor-pointer flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Return to 4-Workflow Demo</span>
+            </button>
+            <button
+              type="button"
+              disabled={selectedList.length < 2}
+              onClick={() => {
+                const updatedProd = {
+                  ...activeProduct,
+                  workflowMode: 'multiview_explicit',
+                  pipelineMode: 'automated',
+                  selected_references: selectedList,
+                  approved_views: selectedList,
+                  best_reference: selectedList[0] || activeProduct?.best_reference,
+                  selected_reference: selectedList[0] || activeProduct?.selected_reference,
+                };
+                updateActiveProduct(updatedProd);
+                runSingleAutomatedWorkflow('wf4', updatedProd);
+              }}
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-brand-600 hover:bg-brand-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white cursor-pointer flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Run WF4 Multi-View ({selectedList.length} selected)</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 1. Research Overview & Reconciled Candidate Statistics */}
       <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border-brand-500/20 shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0] dark:border-[#1E2C52]">
@@ -1297,6 +1355,15 @@ export default function ScrapeStage() {
         </div>
 
         {/* Reconciled Candidate Statistics Strip */}
+        {(isRunning || activeResearchJob) && (
+          <ExecutionTimerBadge
+            job={activeResearchJob}
+            statusOverride={activeResearchJob?.status || (isRunning ? 'RUNNING' : null)}
+            fallbackDurationSec={activeProduct?.research_duration_sec}
+            className="mt-4"
+          />
+        )}
+
         <div className="pt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
             <span className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] block">Total Discovered</span>

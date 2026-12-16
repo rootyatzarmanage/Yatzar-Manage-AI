@@ -835,8 +835,9 @@ def _run_worker_cli(worker_type: str, spec_file: Path, result_file: Path, progre
                 guidance_scale=spec.get("guidance_scale"),
                 seed=spec.get("seed"),
                 profile_id=spec.get("profile_id"),
+                progress_callback=lambda phase, pct: emit_progress(phase, pct, gpu_idle=False),
             )
-            emit_progress("Complete", 1.0, gpu_idle=True)
+            emit_progress("Finalizing 6-View Grid Export", 0.96, gpu_idle=True)
             _atomic_write_json(result_file, res)
             return 0 if res.get("success") else 1
 
@@ -866,6 +867,7 @@ def _run_worker_cli(worker_type: str, spec_file: Path, result_file: Path, progre
                 primary_reference=spec.get("reference_image"),
                 progress_callback=lambda phase, pct: emit_progress(phase, pct, gpu_idle=False),
                 release_gpu_callback=lambda: emit_progress("Cleaning mesh topology (CPU)", 0.96, gpu_idle=False),
+                allow_generated_views=bool(spec.get("allow_generated_views", False)),
             )
             emit_progress("Complete", 1.0, gpu_idle=False)
             _atomic_write_json(result_file, res)

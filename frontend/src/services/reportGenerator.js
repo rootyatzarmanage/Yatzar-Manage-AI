@@ -124,25 +124,28 @@ function generatePipelineReportHTML({
     p.reconstructionTelemetry?.raw_artifact_path ||
     (Array.isArray(p.reconstructionArtifacts) ? p.reconstructionArtifacts.find((a) => a.artifact_type === 'glb_model_raw')?.canonical_url : null)
   );
-  const meshStats = p.meshStats || p.directMeshStats || {};
+  const normalizedValidation = validationResult?.validation || validationResult || p.validationResult?.validation || p.validationResult || null;
+  const meshStats = p.meshStats || p.directMeshStats || normalizedValidation?.mesh_stats || {};
   const telemetry = p.reconstructionTelemetry || {};
   const wf4Telemetry = automatedRunState?.workflows?.wf4?.telemetry || {};
   const vertices = meshStats.vertices ?? meshStats.vertex_count ?? null;
   const faces = meshStats.faces ?? meshStats.face_count ?? meshStats.triangles ?? null;
   const rawComponents = meshStats.raw_indexed_components ?? meshStats.components ?? null;
   const geometricComponents = meshStats.geometric_components ?? meshStats.components ?? null;
-  const isWatertight = meshStats.watertight ?? meshStats.is_watertight ?? null;
-  const eulerChar = meshStats.euler_characteristic ?? null;
-  const qualityAxes = validationResult?.quality_axes || null;
+  const isWatertight = meshStats.watertight ?? meshStats.is_watertight ?? normalizedValidation?.is_watertight ?? null;
+  const eulerChar = meshStats.euler_characteristic ?? normalizedValidation?.euler_characteristic ?? null;
+  const qualityAxes = normalizedValidation?.quality_axes || null;
   const measuredPeakVram = telemetry.peak_vram_mb ?? wf4Telemetry.peak_vram_mb ?? null;
 
-  // Validation Checks
-  const checks = validationResult?.checks || {
-    generation_completed: !!activeModelUrl,
-    asset_exists: !!activeModelUrl,
-    asset_readable: !!activeModelUrl,
-    watertight: isWatertight,
-    euler_characteristic: eulerChar
+  // Validation Checks (normalized across backend mesh_quality and frontend keys)
+  const rawChecks = normalizedValidation?.checks || {};
+  const hasModelUrl = Boolean(activeModelUrl);
+  const checks = {
+    generation_completed: rawChecks.generation_completed ?? (hasModelUrl && Boolean(rawChecks.asset_exists ?? rawChecks.asset_available ?? true)),
+    asset_exists: Boolean(rawChecks.asset_exists ?? rawChecks.asset_available ?? hasModelUrl),
+    asset_readable: Boolean(rawChecks.asset_readable ?? rawChecks.mesh_validation_passed ?? qualityAxes?.artifact_integrity?.passed ?? hasModelUrl),
+    watertight: rawChecks.watertight ?? rawChecks.is_watertight ?? isWatertight,
+    euler_characteristic: rawChecks.euler_characteristic ?? eulerChar
   };
 
   // Rendered Views (WebGL Projections)
@@ -727,7 +730,7 @@ function generatePipelineReportHTML({
         <span class="pill ${isAllFourWorkflows ? 'pill-emerald' : 'pill-cyan'}">
           MODE: ${isAllFourWorkflows ? 'ALL 4 PRODUCTION PIPELINES' : escapeHtml(activeModeMeta.badge)}
         </span>
-        <span class="pill ${checks.generation_completed && checks.asset_exists ? (validationResult?.valid === false ? 'pill-amber' : 'pill-emerald') : 'pill-amber'}">${checks.generation_completed && checks.asset_exists ? (validationResult?.valid === false ? 'QA FLAGGED' : 'VALIDATED') : 'AUDIT SNAPSHOT'}</span>
+        <span class="pill ${checks.generation_completed && checks.asset_exists ? (normalizedValidation?.valid === false ? 'pill-amber' : 'pill-emerald') : 'pill-amber'}">${checks.generation_completed && checks.asset_exists ? (normalizedValidation?.valid === false ? 'QA FLAGGED' : 'VALIDATED') : 'AUDIT SNAPSHOT'}</span>
       </div>
 
       <h1 class="header-title">${escapeHtml(productName)}</h1>
@@ -829,7 +832,8 @@ function generatePipelineReportHTML({
       meshStats,
       checks,
       researchSec,
-      reconSec
+      reconSec,
+      measuredPeakVram
     })}
 
     <!-- Automated 3D Quality Gate Scorecard (CR2 6-Axis Evaluation) -->
@@ -944,7 +948,8 @@ function renderPipelineDetailsSection({
   _meshStats,
   _checks,
   researchSec,
-  reconSec
+  reconSec,
+  measuredPeakVram = null
 }) {
   if (isAllFourWorkflows) {
     const wf = automatedRunState?.workflows || {};
@@ -952,6 +957,7 @@ function renderPipelineDetailsSection({
     const wf2 = wf.wf2 || {};
     const wf3 = wf.wf3 || {};
     const wf4 = wf.wf4 || {};
+    const wf5 = wf.wf5 || {};
 
     // Workflow 1 Pictures: Generated Views from Zero123++
     const wf1Views = (wf1.views && wf1.views.length > 0) 
@@ -1058,9 +1064,10 @@ function renderPipelineDetailsSection({
           <p style="font-size: 12px; color: #cbd5e1; margin-bottom: 10px;">
             <strong>Output Artifacts:</strong> Single-view conditioned 3D mesh asset. Fast synthesis bypassing web crawler delays.
             ${wf3.modelUrl ? `<span style="display: block; font-family: var(--font-mono); font-size: 11px; color: #38bdf8; margin-top: 4px;">GLB Model: ${escapeHtml(wf3.modelUrl.split('/').pop())}</span>` : ''}
+            ${wf3.status === 'FAILED' && wf3.error ? `<span style="display: block; font-size: 11px; color: #fda4af; margin-top: 4px;">Failure Reason: ${escapeHtml(wf3.error)}</span>` : ''}
           </p>
 
-          ${render3DViewGallery(views, 'Single-View 3D Render')}
+          ${wf3.modelUrl ? `<div style="padding: 12px 14px; border-radius: 10px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(56, 189, 248, 0.25); font-size: 11px; color: #cbd5e1;">Single-View GLB Exported (${wf3.meshStats?.vertices ? `${Number(wf3.meshStats.vertices).toLocaleString()} verts / ${Number(wf3.meshStats.faces || wf3.meshStats.triangles || 0).toLocaleString()} faces` : 'ready'})</div>` : `<div style="padding: 18px; text-align: center; color: #64748b; font-size: 12px; background: rgba(0,0,0,0.25); border-radius: 12px;">${wf3.status === 'FAILED' ? 'Single-View 3D did not produce a GLB output' : 'Single-View 3D GLB pending execution'}</div>`}
         </div>
 
         <!-- PIPELINE 4: Image -> 3D (With Scraping / Multi-View Production) -->
@@ -1073,7 +1080,7 @@ function renderPipelineDetailsSection({
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
               ${wf4.durationSec ? `<span class="pill pill-emerald">${wf4.durationSec}s</span>` : ''}
-              <span class="pill pill-emerald">${wf4.status || 'IDLE'}</span>
+              <span class="pill ${wf4.status === 'COMPLETED' ? 'pill-emerald' : (wf4.status === 'FAILED' ? 'pill-rose' : 'pill-amber')}">${escapeHtml(wf4.status || 'IDLE')}</span>
             </div>
           </div>
 
@@ -1083,6 +1090,31 @@ function renderPipelineDetailsSection({
           </p>
 
           ${render3DViewGallery(views, 'Pixal3D-MV Production Render')}
+        </div>
+
+        <!-- PIPELINE 5: 3D -> Snapshots -> Multi-View 3D (No Scraping) -->
+        <div class="wf-card ${wf5.status === 'COMPLETED' ? 'wf-completed' : ''}">
+          <div class="wf-card-header">
+            <div class="wf-title-group">
+              <span class="pill pill-purple" style="margin-bottom: 4px;">PIPELINE 5 (3D RE-PROJECTION)</span>
+              <h3>3D → Snapshots → Multi-View 3D</h3>
+              <p>Base Single-View GLB → 4 Orthogonal Snapshots (0°/90°/180°/270°) → Pixal3D-MV (No Scraping)</p>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              ${wf5.durationSec ? `<span class="pill pill-purple">${wf5.durationSec}s</span>` : ''}
+              <span class="pill ${wf5.status === 'COMPLETED' ? 'pill-emerald' : (wf5.status === 'FAILED' ? 'pill-rose' : 'pill-purple')}">${escapeHtml(wf5.status || 'IDLE')}</span>
+            </div>
+          </div>
+
+          <p style="font-size: 12px; color: #cbd5e1; margin-bottom: 10px;">
+            <strong>Output Artifacts:</strong> ${wf5.modelUrl ? `Re-projected multi-view GLB (${escapeHtml(wf5.modelUrl.split('/').pop())}).` : 'Offline 3D snapshot multi-view loop.'}
+          </p>
+
+          ${Array.isArray(wf5.snapshotViews) && wf5.snapshotViews.length > 0 ? renderPictureGallery(wf5.snapshotViews.map((s, i) => ({
+            url: resolveReportImageUrl(s.url),
+            label: s.angle || s.verified_viewpoint || `Snapshot ${i + 1}`,
+            sub: '3D Canonical Render'
+          }))) : ''}
         </div>
 
       </div>
@@ -1223,16 +1255,31 @@ function render3DViewGallery(views) {
   const cards = [];
 
   if (views?.front) {
-    cards.push({ url: views.front, label: 'Front View (0° Azim)', sub: 'Primary Elevation +Z' });
+    cards.push({ url: views.front, label: '1. Front View', sub: 'Primary Elevation (+Z)' });
   }
-  if (views?.side) {
-    cards.push({ url: views.side, label: 'Right Side (90° Azim)', sub: 'Profile +X' });
+  const backImg = views?.back || views?.rear;
+  if (backImg) {
+    cards.push({ url: backImg, label: '2. Back View', sub: 'Posterior Elevation (-Z)' });
   }
-  if (views?.rear) {
-    cards.push({ url: views.rear, label: 'Rear View (180° Azim)', sub: 'Posterior -Z' });
+  if (views?.top) {
+    cards.push({ url: views.top, label: '3. Top View', sub: 'Overhead Plan (+Y)' });
   }
-  if (views?.top_3quarter) {
-    cards.push({ url: views.top_3quarter, label: 'Top / 3-Quarter (Isometric)', sub: 'Orthogonal Perspective' });
+  if (views?.bottom) {
+    cards.push({ url: views.bottom, label: '4. Bottom View', sub: 'Underside Plan (-Y)' });
+  }
+  if (views?.left) {
+    cards.push({ url: views.left, label: '5. Left View', sub: 'Left Profile (-X)' });
+  }
+  const rightImg = views?.right || views?.side;
+  if (rightImg) {
+    cards.push({ url: rightImg, label: '6. Right View', sub: 'Right Profile (+X)' });
+  }
+  const topRightImg = views?.top_right_corner || views?.top_3quarter;
+  if (topRightImg) {
+    cards.push({ url: topRightImg, label: '7. Top-Right Corner', sub: 'Isometric (+X +Y +Z)' });
+  }
+  if (views?.top_left_corner) {
+    cards.push({ url: views.top_left_corner, label: '8. Top-Left Corner', sub: 'Isometric (-X +Y +Z)' });
   }
 
   if (cards.length === 0) {

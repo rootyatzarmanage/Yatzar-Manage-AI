@@ -68,6 +68,7 @@ try:
         ReconstructQueueRequest,
         StartResearchRequest,
         SynthesizeViewsRequest,
+        UpdateProductRequest,
         Validate3DRequest,
         parse_json_request,
     )
@@ -137,6 +138,7 @@ except ImportError:
         ReconstructQueueRequest,
         StartResearchRequest,
         SynthesizeViewsRequest,
+        UpdateProductRequest,
         Validate3DRequest,
         parse_json_request,
     )
@@ -547,6 +549,19 @@ def system_memory_diagnostics():
         return _error_response(exc)
 
 
+@app.route("/api/system/eta-baselines", methods=["GET"])
+def system_eta_baselines():
+    """Returns real SQLite historical job timing baselines for adaptive ETA calculation."""
+    try:
+        return jsonify({
+            "success": True,
+            "server_now": round(time.time(), 3),
+            "baselines": db.get_execution_timing_baselines(),
+        })
+    except Exception as exc:
+        return _error_response(exc)
+
+
 @app.route("/api/health/live", methods=["GET"])
 def health_live():
     """CR1-009: Lightweight API liveness probe without touching CUDA."""
@@ -687,6 +702,39 @@ def create_product():
         if getattr(dup_err, "error_code", None) == "PRODUCT_DELETED":
             return jsonify({"success": False, "error_code": "PRODUCT_DELETED", "recoverable": False, "error": str(dup_err)}), 410
         return jsonify({"success": False, "error_code": "DUPLICATE_PRODUCT_ID", "recoverable": False, "error": str(dup_err)}), 409
+
+
+@app.route("/api/products/<product_id>", methods=["PUT", "PATCH"])
+@app.route("/api/v1/products/<product_id>", methods=["PUT", "PATCH"])
+def update_product(product_id):
+    """
+    Persists complete tried-product state (research buckets, selected references,
+    generated views, 3D model URLs, automatedResults) into SQLite `products` table.
+    Respects CR1 deleted tombstones and active DELETING locks.
+    """
+    try:
+        validate_safe_product_id(product_id)
+    except ValueError as ve:
+        return jsonify({"success": False, "error_code": "VALIDATION_ERROR", "error": str(ve)}), 400
+
+    req_model, val_err = parse_json_request(UpdateProductRequest, request.get_json(silent=True))
+    if val_err:
+        return jsonify(val_err), 400
+
+    payload = req_model.model_dump(exclude_none=True)
+    payload.pop("_allow_tombstone_override", None)
+    payload["id"] = product_id
+
+    try:
+        saved = db.upsert_product(payload)
+        return jsonify({"success": True, "product": saved}), 200
+    except ValueError as err:
+        err_code = getattr(err, "error_code", "PRODUCT_UPDATE_FAILED")
+        if err_code == "PRODUCT_DELETED":
+            return jsonify({"success": False, "error_code": err_code, "recoverable": False, "error": str(err)}), 410
+        if err_code == "PRODUCT_DELETING":
+            return jsonify({"success": False, "error_code": err_code, "recoverable": False, "error": str(err)}), 409
+        return jsonify({"success": False, "error_code": err_code, "recoverable": False, "error": str(err)}), 400
 
 
 @app.route("/api/products/<product_id>", methods=["DELETE"])
@@ -1086,11 +1134,17 @@ def get_research_status(product_or_job_id):
 @app.route("/api/v1/research/results/<product_or_job_id>", methods=["GET"])
 def get_research_results(product_or_job_id):
     try:
-        results = research_job_manager.get_job_results(product_or_job_id)
+        include_partial = request.args.get("partial", "").lower() in ("1", "true", "yes")
+        results = research_job_manager.get_job_results(product_or_job_id, include_partial=include_partial)
         if not results:
             job = research_job_manager.get_job_by_id_or_product(product_or_job_id)
             if job:
-                return jsonify({"success": False, "status": job.status, "message": f"Job is {job.status}"}), 200
+                return jsonify({
+                    "success": False,
+                    "status": job.status,
+                    "job": job.to_dict(db=db),
+                    "message": f"Job is {job.status}",
+                }), 200
             return jsonify({"success": False, "status": "NOT_FOUND", "error": "Job not found"}), 404
         return jsonify(results)
     except Exception as exc:
@@ -1728,7 +1782,13 @@ def enqueue_reconstruction():
                 logger.debug(f"[QUEUE PREFETCH] Remote URL prefetch deferred for '{image_input}': {rem_err}")
 
         try:
-            if not is_manual and not is_mv_requested:
+            is_opted_in_gen_sv = bool(
+                data.get("allow_generated_views", False)
+                and isinstance(ref_dict, dict)
+                and ref_dict.get("is_generated", False)
+                and str(ref_dict.get("quality_gate_status") or "").upper() != "REJECTED"
+            )
+            if not is_manual and not is_mv_requested and not is_opted_in_gen_sv:
                 server_cand = dict(ref_dict) if isinstance(ref_dict, dict) else {"id": data.get("selected_image_id") or Path(str(image_input)).name}
                 if data.get("prepared_path"):
                     server_cand["prepared_path"] = data["prepared_path"]

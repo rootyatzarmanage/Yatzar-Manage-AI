@@ -11,6 +11,10 @@ import {
 } from '../../utils/workflowPayloads';
 import { extractArtifactLineageUrls, resolveAssetUrl, sanitizeDownloadFilename } from '../../utils/urlUtils';
 import ThreeCADViewer from '../viewport/ThreeCADViewer';
+import ExecutionTimerBadge from '../common/ExecutionTimerBadge';
+import ResearchResultsModal from '../research/ResearchResultsModal';
+import CleanupComparisonModal from '../common/CleanupComparisonModal';
+import ReconstructionLoader from '../common/ReconstructionLoader';
 import {
   Box,
   Sparkles,
@@ -31,12 +35,15 @@ import {
   Lock,
   FileText,
   Download,
+  Search,
   SlidersHorizontal,
+  Scissors,
 } from 'lucide-react';
 
 export default function Generate3DStage() {
   const { 
     activeProduct, 
+    activeResearchJob,
     updateActiveProduct, 
     setCurrentStage, 
     activeReconstructionJob, 
@@ -51,6 +58,8 @@ export default function Generate3DStage() {
   );
   const [showAdvancedProfile, setShowAdvancedProfile] = useState(false);
   const [inspectRawGlb, setInspectRawGlb] = useState(false);
+  const [showResearchModal, setShowResearchModal] = useState(false);
+  const [showCleanupModal, setShowCleanupModal] = useState(false);
 
   const [gpuHealth, setGpuHealth] = useState(null);
   useEffect(() => {
@@ -131,14 +140,24 @@ export default function Generate3DStage() {
   }, [activeProduct?.selected_references, activeProduct?.scrapedImages, activeProduct?.generatedViews]);
 
   const activeWf = activeProduct?.workflowMode || workflowMode;
+  const allowGeneratedForMv = React.useMemo(() => {
+    const sel = activeProduct?.selected_references || [];
+    const app = activeProduct?.approved_views || [];
+    return Boolean(
+      activeProduct?.allow_generated_views ||
+      activeProduct?.selected_reference?.synthetic_opt_in_confirmed ||
+      sel.some((v) => v?.is_generated) ||
+      app.some((v) => v?.is_generated)
+    );
+  }, [activeProduct]);
   const mvEligibleViews = React.useMemo(
-    () => getEligibleMultiViewInputs(activeProduct),
-    [activeProduct]
+    () => getEligibleMultiViewInputs(activeProduct, null, { allowGeneratedViews: allowGeneratedForMv }),
+    [activeProduct, allowGeneratedForMv]
   );
   const mvReadiness = React.useMemo(() => {
     if (activeWf !== 'multiview_explicit') return null;
-    return validateMultiViewSet(mvEligibleViews, { allowGeneratedViews: false });
-  }, [activeWf, mvEligibleViews]);
+    return validateMultiViewSet(mvEligibleViews, { allowGeneratedViews: allowGeneratedForMv });
+  }, [activeWf, mvEligibleViews, allowGeneratedForMv]);
   const isMultiView = (activeWf === 'multiview_explicit' && Boolean(mvReadiness?.ready))
     || Boolean(activeReconstructionJob?.is_multiview)
     || Boolean(activeProduct?.reconstructionEngine?.toLowerCase().includes('multi-view'));
@@ -156,22 +175,6 @@ export default function Generate3DStage() {
   const isReconstructing = reconStatusUpper === 'RECONSTRUCTING' || reconStatusUpper === 'RUNNING' || isCancelling;
   const isFailed = reconStatusUpper === 'FAILED' || reconStatusUpper === 'INTERRUPTED' || reconStatusUpper === 'DISCONNECTED';
   const isBusy = isQueued || isReconstructing;
-
-  const [elapsedSec, setElapsedSec] = useState(0);
-  useEffect(() => {
-    if (!isBusy) {
-      return undefined;
-    }
-    const startMs = activeReconstructionJob?.started_at
-      ? activeReconstructionJob.started_at * 1000
-      : Date.now();
-    const tick = () => {
-      setElapsedSec(Math.max(0, (Date.now() - startMs) / 1000).toFixed(1));
-    };
-    tick();
-    const timer = setInterval(tick, 500);
-    return () => clearInterval(timer);
-  }, [isBusy, activeReconstructionJob?.started_at]);
 
   // Resilient model URL & raw/cleaned artifact extraction (CR3-018)
   const artifactLineage = React.useMemo(
@@ -243,7 +246,7 @@ export default function Generate3DStage() {
       prepared_path: chosenRef?.prepared_path || '',
       model_reference_url: chosenRef?.url || chosenUrl,
       force_multiview: activeWf === 'multiview_explicit',
-      allow_generated_views: Boolean(chosenRef?.synthetic_opt_in_confirmed || activeProduct?.allow_generated_views),
+      allow_generated_views: Boolean(chosenRef?.synthetic_opt_in_confirmed || allowGeneratedForMv || activeProduct?.allow_generated_views),
     });
   };
 
@@ -309,7 +312,17 @@ export default function Generate3DStage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {((activeProduct?.verifiedImages?.length || 0) > 0 || (activeProduct?.scrapedImages?.length || 0) > 0 || (activeProduct?.rejectedImages?.length || 0) > 0 || activeResearchJob) && (
+              <button
+                type="button"
+                onClick={() => setShowResearchModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold border border-emerald-200 dark:border-emerald-800 cursor-pointer transition-colors"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>View Research Results</span>
+              </button>
+            )}
             <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border ${
               isMultiView
                 ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
@@ -337,16 +350,18 @@ export default function Generate3DStage() {
           {isBusy ? (
             <div className="h-[520px] rounded-2xl border-2 border-dashed border-purple-300 dark:border-purple-800/60 bg-white dark:bg-[#0B1120] flex flex-col items-center justify-center p-8 text-center space-y-4">
               {isQueued ? (
-                <div className="space-y-3 max-w-sm">
+                <div className="space-y-4 max-w-lg w-full">
                   <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 border border-amber-200 dark:border-amber-800 flex items-center justify-center mx-auto">
                     <Clock className="w-6 h-6 animate-pulse" />
                   </div>
                   <h3 className="text-sm font-bold text-[#1C2434] dark:text-white">
-                    Queued in GPU Slot
+                    Queued in GPU Slot (#{activeReconstructionJob?.queue_position || 1})
                   </h3>
-                  <p className="text-xs text-[#64748B] dark:text-[#8D9CB8]">
-                    Position #{activeReconstructionJob?.queue_position || 1} in serialized GPU reconstruction queue. Will start automatically when GPU is free.
-                  </p>
+                  <ExecutionTimerBadge
+                    job={activeReconstructionJob}
+                    statusOverride={reconStatusUpper || 'QUEUED'}
+                    className="text-left"
+                  />
                   <button
                     onClick={() => cancelReconstruction(activeProduct?.id)}
                     className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-rose-600 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 rounded-xl border border-rose-200 dark:border-rose-800 transition-colors mx-auto cursor-pointer"
@@ -356,43 +371,19 @@ export default function Generate3DStage() {
                   </button>
                 </div>
               ) : (
-                <div className="space-y-4 max-w-md w-full px-4">
-                  <div className="w-14 h-14 rounded-2xl bg-purple-50 dark:bg-purple-950/50 text-purple-600 border border-purple-200 dark:border-purple-800 flex items-center justify-center mx-auto shadow-sm">
-                    <Loader2 className="w-7 h-7 animate-spin" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold text-[#1C2434] dark:text-white">
-                      {activeReconstructionJob?.current_phase || 'Synthesizing 3D Asset on CUDA...'}
-                    </h3>
-                    <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] mt-1">
-                      {isMultiView
-                        ? 'TencentARC Pixal3D Multi-View Sequential Worker (4-Stage DiT + NAF + PBR Bake)'
-                        : 'TencentARC Pixal3D Single-View Cascade (Shape + Texture + 2048px PBR)'}
-                    </p>
-                  </div>
-                  {isMultiView && activeReconstructionJob?.progress > 0 && activeReconstructionJob.progress < 1 ? (
-                    <>
-                      <div className="w-full bg-[#E2E8F0] dark:bg-[#1E2C52] h-2.5 rounded-full overflow-hidden">
-                        <div
-                          className="bg-purple-600 h-full transition-all duration-500 rounded-full"
-                          style={{ width: `${Math.min(100, Math.max(5, Math.round(activeReconstructionJob.progress * 100)))}%` }}
-                        />
-                      </div>
-                      <p className="text-xs font-mono font-bold text-purple-600 dark:text-purple-400">
-                        Step Progress: {Math.round(activeReconstructionJob.progress * 100)}% • Elapsed: {elapsedSec}s
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <div className="w-full bg-[#E2E8F0] dark:bg-[#1E2C52] h-2.5 rounded-full overflow-hidden relative">
-                        <div className="bg-purple-600 h-full w-1/3 rounded-full animate-pulse mx-auto" />
-                      </div>
-                      <p className="text-xs font-mono font-bold text-purple-600 dark:text-purple-400">
-                        Executing on GPU (indeterminate step) • Elapsed: {elapsedSec}s
-                      </p>
-                    </>
-                  )}
-                </div>
+                <ReconstructionLoader
+                  accent="purple"
+                  title="Synthesizing 3D Asset on CUDA..."
+                  subtitle={
+                    isMultiView
+                      ? 'TencentARC Pixal3D Multi-View Sequential Worker (4-Stage DiT + NAF + PBR Bake)'
+                      : 'TencentARC Pixal3D Single-View Cascade (Shape + Texture + 2048px PBR)'
+                  }
+                  currentPhase={activeReconstructionJob?.current_phase}
+                  progress={activeReconstructionJob?.progress}
+                  job={activeReconstructionJob}
+                  statusOverride={reconStatusUpper || 'RUNNING'}
+                />
               )}
             </div>
           ) : (insufficientMv || isFailed) ? (
@@ -875,14 +866,24 @@ export default function Generate3DStage() {
                 )}
 
                 {activeModelUrl && (
-                  <button
-                    onClick={handleProceedToApproval}
-                    className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl font-bold text-xs text-white bg-emerald-600 hover:bg-emerald-500 shadow-md shadow-emerald-600/25 transition-all cursor-pointer mt-2"
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>Proceed to 3D Approval</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="space-y-2 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowCleanupModal(true)}
+                      className="w-full flex items-center justify-center gap-2 p-2 rounded-xl font-semibold text-xs text-indigo-700 dark:text-indigo-300 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 border border-indigo-200 dark:border-indigo-800 transition-colors cursor-pointer"
+                    >
+                      <Scissors className="w-3.5 h-3.5" />
+                      <span>Inspect Input Cleanup (Before / After)</span>
+                    </button>
+                    <button
+                      onClick={handleProceedToApproval}
+                      className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl font-bold text-xs text-white bg-emerald-600 hover:bg-emerald-500 shadow-md shadow-emerald-600/25 transition-all cursor-pointer"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Proceed to 3D Approval</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -914,6 +915,44 @@ export default function Generate3DStage() {
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      <ResearchResultsModal
+        isOpen={showResearchModal}
+        onClose={() => setShowResearchModal(false)}
+        title="Product Research & Reconstruction Inputs"
+        workflowLabel={isMultiView ? 'WORKFLOW 4 • PIXAL3D-MV' : 'STAGE 3 • PIXAL3D'}
+        productId={activeProduct?.id}
+        productName={activeProduct?.name}
+        jobId={activeResearchJob?.job_id || activeProduct?.id}
+        isJobRunning={Boolean(activeResearchJob && ['QUEUED', 'RUNNING'].includes(String(activeResearchJob.status || '').toUpperCase()))}
+        passedReferences={mvEligibleViews.length > 0 ? mvEligibleViews : (selectedRef ? [selectedRef] : [])}
+        storedData={{
+          verified: activeProduct?.verifiedImages?.length ? activeProduct.verifiedImages : (activeProduct?.scrapedImages || []),
+          uncertain: activeProduct?.uncertainImages || [],
+          rejected: activeProduct?.rejectedImages || [],
+          duplicates: activeProduct?.duplicateImages || [],
+          rawDiscoveries: activeProduct?.rawDiscoveries || [],
+          queryLog: activeProduct?.queryLog || [],
+          sources: activeProduct?.sources || [],
+          validationStatusInfo: activeProduct?.validationStatusInfo || null,
+          researchSummary: activeProduct?.researchSummary || null,
+          durationSec: activeProduct?.research_duration_sec || null,
+        }}
+      />
+
+      <CleanupComparisonModal
+        isOpen={showCleanupModal}
+        onClose={() => setShowCleanupModal(false)}
+        title="3D Reconstruction Input Cleanup & Finalized References"
+        workflowLabel={isMultiView ? 'PIXAL3D-MV' : 'PIXAL3D SV'}
+        productName={activeProduct?.name || ''}
+        finalizedReferences={mvEligibleViews.length > 0 ? mvEligibleViews : (selectedRef ? [selectedRef] : [])}
+        cleanupComparisons={
+          activeProduct?.cleanupComparisons?.length
+            ? activeProduct.cleanupComparisons
+            : (activeProduct?.cleanupPreview ? [activeProduct.cleanupPreview] : [])
+        }
+      />
     </div>
   );
 }

@@ -204,10 +204,11 @@ export async function getResearchStatus(productIdOrJobId, options = {}) {
   }
 }
 
-export async function getResearchResults(productIdOrJobId) {
+export async function getResearchResults(productIdOrJobId, options = {}) {
+  const qs = options?.partial ? '?partial=true' : '';
   const res = await getWithIdempotentRetry(
-    `/api/research/results/${encodeURIComponent(productIdOrJobId)}`,
-    { timeoutMs: STATUS_TIMEOUT_MS, retries: 1 }
+    `/api/research/results/${encodeURIComponent(productIdOrJobId)}${qs}`,
+    { timeoutMs: STATUS_TIMEOUT_MS, retries: 1, signal: options?.signal }
   );
   if (!res.ok) {
     if (res.status === 404) return { success: false, status: 'NOT_FOUND' };
@@ -476,6 +477,59 @@ export async function createProductApi(productData) {
     throw buildBackendError(res, data, `Failed to create product (${res.status})`);
   }
   return data;
+}
+
+function sanitizeProductForServer(productData) {
+  const seen = new WeakSet();
+  const cleanVal = (val, depth = 0) => {
+    if (val === undefined || typeof val === 'function') return undefined;
+    if (val === null || typeof val !== 'object') {
+      if (typeof val === 'string' && val.startsWith('data:image/') && val.length > 393216) {
+        return null;
+      }
+      return val;
+    }
+    if (typeof File !== 'undefined' && val instanceof File) return undefined;
+    if (typeof Blob !== 'undefined' && val instanceof Blob) return undefined;
+    if (seen.has(val) || depth > 8) return undefined;
+    seen.add(val);
+    if (Array.isArray(val)) {
+      return val.map((item) => cleanVal(item, depth + 1)).filter((x) => x !== undefined);
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (k === 'imageFile' || k === '_allow_tombstone_override') continue;
+      const cv = cleanVal(v, depth + 1);
+      if (cv !== undefined) out[k] = cv;
+    }
+    return out;
+  };
+  return cleanVal(productData || {}, 0);
+}
+
+export async function saveProductState(productId, productData) {
+  if (!productId) return null;
+  const cleaned = sanitizeProductForServer(productData);
+  const res = await fetchWithDeadline(`/api/products/${encodeURIComponent(productId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(cleaned || {}),
+  }, DEFAULT_TIMEOUT_MS);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw buildBackendError(res, data, `Failed to save product (${res.status})`);
+  }
+  return data;
+}
+
+export async function getEtaBaselines() {
+  try {
+    const res = await getWithIdempotentRetry('/api/system/eta-baselines', { timeoutMs: 6000, retries: 1 });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
 }
 
 export async function validate3D(data) {

@@ -26,7 +26,7 @@ export default function ThreeCADViewer({
   const targetCenterYRef = useRef(0.8);
   const loadSeqRef = useRef(0);
   const onLoadedRef = useRef(onLoaded);
-  const autoRotateRef = useRef(true);
+  const autoRotateRef = useRef(false);
   const wireframeRef = useRef(false);
   const needsRenderRef = useRef(true);
   const isVisibleRef = useRef(true);
@@ -35,7 +35,7 @@ export default function ThreeCADViewer({
 
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(null);
-  const [autoRotate, setAutoRotate] = useState(true);
+  const [autoRotate, setAutoRotate] = useState(false);
   const [wireframe, setWireframe] = useState(false);
   const [whiteBg, setWhiteBg] = useState(false);
   const [throwLight, setThrowLight] = useState(false);
@@ -88,9 +88,9 @@ export default function ThreeCADViewer({
     }
 
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.shadowMap.enabled = false;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
     currentMount.appendChild(renderer.domElement);

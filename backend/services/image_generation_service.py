@@ -346,11 +346,19 @@ class ImageGenerationService:
         }
         return status
 
-    def preprocess_reference_image(self, input_image: Union[str, Path, Image.Image], target_size: int = 512) -> Image.Image:
+    def _preprocess_reference_with_audit(
+        self,
+        input_image: Union[str, Path, Image.Image],
+        target_size: int = 512,
+        save_dir: Optional[Path] = None,
+        session_id: Optional[str] = None,
+    ) -> tuple[Image.Image, Dict[str, Any]]:
         """
-        Extracts foreground product, centers on white canvas with 10% safety margin.
+        Extracts foreground product, strips detached overlay words/watermarks/fragments,
+        tight-crops & centers on white canvas with 10% safety margin, and optionally saves
+        Before/After cleanup comparison images for UI verification.
         """
-        _, resolve_approved_image_path, safe_http_get_bytes = _import_url_and_net_helpers()
+        build_asset_url, resolve_approved_image_path, safe_http_get_bytes = _import_url_and_net_helpers()
 
         if isinstance(input_image, str) and input_image.startswith("data:"):
             from services.image_ingestion import decode_base64_image_data_url, validate_image_bytes_bounded
@@ -376,19 +384,39 @@ class ImageGenerationService:
         else:
             raise ValueError(f"Unsupported image input type: {type(input_image)}")
 
-        # Check alpha channel
+        original_size = [int(pil_img.width), int(pil_img.height)]
+        if save_dir is not None:
+            save_dir.mkdir(parents=True, exist_ok=True)
+            pil_img.save(save_dir / "input_before_cleanup.png", format="PNG")
+
+        # Background removal if opaque
         alpha_arr = np.array(pil_img.getchannel(3))
-        if np.all(alpha_arr == 255):
+        segmented_by_rembg = False
+        if np.all(alpha_arr >= 254):
             import rembg
             pil_img = rembg.remove(pil_img.convert("RGB"), session=self._get_rembg()).convert("RGBA")
+            segmented_by_rembg = True
 
-        # Bounding box of product
+        # Strip detached description text rows, watermarks, and stray fragments
+        try:
+            from services.image_preparation_service import sanitize_foreground_rgba_artifacts
+        except ImportError:
+            from backend.services.image_preparation_service import sanitize_foreground_rgba_artifacts
+        pil_img, sanitize_stats = sanitize_foreground_rgba_artifacts(pil_img)
+        if sanitize_stats.get("removed_count", 0) > 0:
+            logger.info(
+                f"[NVS SANITIZER] Stripped overlay text/fragments for Zero123++: {sanitize_stats.get('notes')}"
+            )
+
+        # Fine tight bounding box of cleaned product foreground
         alpha_np = np.array(pil_img.getchannel(3))
         coords = np.argwhere(alpha_np > 10)
+        crop_bbox = [0, 0, int(pil_img.width), int(pil_img.height)]
         if len(coords) > 0:
             y0, x0 = coords.min(axis=0)
             y1, x1 = coords.max(axis=0)
-            cropped = pil_img.crop((x0, y0, x1 + 1, y1 + 1))
+            crop_bbox = [int(x0), int(y0), int(x1) + 1, int(y1) + 1]
+            cropped = pil_img.crop(tuple(crop_bbox))
         else:
             cropped = pil_img
 
@@ -396,16 +424,51 @@ class ImageGenerationService:
         margin = int(target_size * 0.1)
         avail = target_size - 2 * margin
         w, h = cropped.size
-        scale = min(avail / w, avail / h)
-        new_w, new_h = int(w * scale), int(h * scale)
+        scale = min(avail / max(1, w), avail / max(1, h))
+        new_w, new_h = max(1, int(w * scale)), max(1, int(h * scale))
         resized = cropped.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
-        canvas = Image.new("RGBA", (target_size, target_size), (255, 255, 255, 255))
         paste_x = (target_size - new_w) // 2
         paste_y = (target_size - new_h) // 2
-        canvas.paste(resized, (paste_x, paste_y), mask=resized.getchannel(3))
 
-        return canvas.convert("RGB")
+        rgba_canvas = Image.new("RGBA", (target_size, target_size), (0, 0, 0, 0))
+        rgba_canvas.paste(resized, (paste_x, paste_y), mask=resized.getchannel(3))
+
+        canvas = Image.new("RGBA", (target_size, target_size), (255, 255, 255, 255))
+        canvas.paste(resized, (paste_x, paste_y), mask=resized.getchannel(3))
+        cond_rgb = canvas.convert("RGB")
+
+        cleanup_preview: Dict[str, Any] = {
+            "stage": "Zero123++ Input Cleanup",
+            "original_size": original_size,
+            "cleaned_size": [int(target_size), int(target_size)],
+            "crop_bbox": crop_bbox,
+            "segmented_by_rembg": segmented_by_rembg,
+            "sanitization": sanitize_stats,
+        }
+        if save_dir is not None and session_id:
+            cond_rgb.save(save_dir / "input_after_cleanup.png", format="PNG")
+            rgba_canvas.save(save_dir / "input_after_cleanup_rgba.png", format="PNG")
+            before_canon = f"/cache/generated_views/{session_id}/input_before_cleanup.png"
+            after_canon = f"/cache/generated_views/{session_id}/input_after_cleanup.png"
+            after_rgba_canon = f"/cache/generated_views/{session_id}/input_after_cleanup_rgba.png"
+            cleanup_preview.update({
+                "before_canonical_url": before_canon,
+                "before_url": build_asset_url(before_canon),
+                "after_canonical_url": after_canon,
+                "after_url": build_asset_url(after_canon),
+                "after_rgba_canonical_url": after_rgba_canon,
+                "after_rgba_url": build_asset_url(after_rgba_canon),
+            })
+
+        return cond_rgb, cleanup_preview
+
+    def preprocess_reference_image(self, input_image: Union[str, Path, Image.Image], target_size: int = 512) -> Image.Image:
+        """
+        Extracts foreground product, sanitizes text/fragments, and centers on white canvas with 10% safety margin.
+        """
+        cond_rgb, _ = self._preprocess_reference_with_audit(input_image, target_size=target_size)
+        return cond_rgb
 
     def _load_zero123_pipeline(self, local_only: Optional[bool] = None):
         """
@@ -485,6 +548,7 @@ class ImageGenerationService:
         guidance_scale: Optional[float] = None,
         seed: Optional[int] = None,
         profile_id: Optional[str] = None,
+        progress_callback: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Executes Zero123++ to generate 6 canonical multi-view product angles.
@@ -523,7 +587,9 @@ class ImageGenerationService:
         out_dir.mkdir(parents=True, exist_ok=True)
 
         logger.info(f"[NVS GENERATION] Preprocessing reference image for {product_id}...")
-        cond_rgb = self.preprocess_reference_image(image_input)
+        cond_rgb, cleanup_preview = self._preprocess_reference_with_audit(
+            image_input, save_dir=out_dir, session_id=session_id
+        )
         cond_path = out_dir / "input_reference.png"
         cond_rgb.save(cond_path)
 
@@ -569,6 +635,8 @@ class ImageGenerationService:
                 # Zero123PlusPipeline.prepare() wraps attn1 with ReferenceOnlyAttnProc,
                 # which SlicedAttnProcessor overwrites if called after prepare().
                 logger.info("[NVS GENERATION] Loading Zero123++ diffusion pipeline (FP16)...")
+                if progress_callback:
+                    progress_callback("Loading Zero123++ Weights (FP16)", 0.22)
                 pipeline = self._load_zero123_pipeline()
                 pipeline.scheduler = EulerAncestralDiscreteScheduler.from_config(
                     pipeline.scheduler.config, timestep_spacing="trailing"
@@ -584,6 +652,8 @@ class ImageGenerationService:
                     f"[NVS GENERATION] Running multi-view diffusion (profile={profile['profile_id']}, "
                     f"steps={eff_steps}, cfg={eff_cfg}, seed={eff_seed})..."
                 )
+                if progress_callback:
+                    progress_callback(f"Running Zero123++ Multi-View Diffusion ({eff_steps} steps)", 0.45)
                 gen = torch.Generator(device=self.device).manual_seed(eff_seed)
                 composite = pipeline(
                     cond_rgb,
@@ -720,6 +790,7 @@ class ImageGenerationService:
                         "profile": profile,
                         "grid_validation": grid_info,
                         "quality_summary": quality_summary,
+                        "cleanup_preview": cleanup_preview,
                         "composite_canonical_url": f"/cache/generated_views/{session_id}/zero123plus_composite.png",
                     },
                     indent=2,
@@ -746,6 +817,7 @@ class ImageGenerationService:
             "generation_time_sec": dur,
             "grid_validation": grid_info,
             "quality_summary": quality_summary,
+            "cleanup_preview": cleanup_preview,
             "composite_url": build_asset_url(f"/cache/generated_views/{session_id}/zero123plus_composite.png"),
             "composite_canonical_url": f"/cache/generated_views/{session_id}/zero123plus_composite.png",
             "views": generated_views,

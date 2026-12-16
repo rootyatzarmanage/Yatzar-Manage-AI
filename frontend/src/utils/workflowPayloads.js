@@ -77,12 +77,17 @@ export function extractReferenceUrl(val) {
 
 const CANONICAL_SLOT_SPECS = {
   FRONT_0: { azimuth_deg: 0.0, elevation_deg: 0.0, rank: 0 },
-  RIGHT_90: { azimuth_deg: 90.0, elevation_deg: 0.0, rank: 1 },
-  BACK_180: { azimuth_deg: 180.0, elevation_deg: 0.0, rank: 2 },
-  LEFT_270: { azimuth_deg: 270.0, elevation_deg: 0.0, rank: 3 },
-  OBLIQUE_45: { azimuth_deg: 45.0, elevation_deg: 15.0, rank: 4 },
-  TOP_ELEV: { azimuth_deg: 0.0, elevation_deg: 65.0, rank: 5 },
-  BOTTOM_ELEV: { azimuth_deg: 0.0, elevation_deg: -65.0, rank: 6 },
+  GEN_AZIM_30: { azimuth_deg: 30.0, elevation_deg: 20.0, rank: 1 },
+  RIGHT_90: { azimuth_deg: 90.0, elevation_deg: 0.0, rank: 2 },
+  GEN_AZIM_150: { azimuth_deg: 150.0, elevation_deg: 20.0, rank: 3 },
+  BACK_180: { azimuth_deg: 180.0, elevation_deg: 0.0, rank: 4 },
+  GEN_AZIM_210: { azimuth_deg: 210.0, elevation_deg: -10.0, rank: 5 },
+  LEFT_270: { azimuth_deg: 270.0, elevation_deg: 0.0, rank: 6 },
+  GEN_AZIM_330: { azimuth_deg: 330.0, elevation_deg: -10.0, rank: 7 },
+  OBLIQUE_45: { azimuth_deg: 45.0, elevation_deg: 30.0, rank: 8 },
+  OBLIQUE_315: { azimuth_deg: 315.0, elevation_deg: 30.0, rank: 9 },
+  TOP_ELEV: { azimuth_deg: 0.0, elevation_deg: 65.0, rank: 10 },
+  BOTTOM_ELEV: { azimuth_deg: 0.0, elevation_deg: -65.0, rank: 11 },
 };
 
 function normalizeViewpointToken(raw) {
@@ -104,30 +109,55 @@ function resolveViewpointPoseJS(item) {
       is_generated: false,
     };
   }
-  const origVp = normalizeViewpointToken(item.original_viewpoint || item.verified_viewpoint || item.view || item.angle);
+  const isGen = Boolean(item.is_generated);
+  const rawOrig = isGen
+    ? (item.intended_viewpoint || item.generated_viewpoint || item.original_viewpoint || item.verified_viewpoint || item.view || item.angle)
+    : (item.original_viewpoint || item.verified_viewpoint || item.view || item.angle);
+  const origVp = normalizeViewpointToken(rawOrig);
   const correctedVp = item.user_corrected_viewpoint ? normalizeViewpointToken(item.user_corrected_viewpoint) : null;
   const effectiveVp = correctedVp || origVp;
 
   const mapTokenToSlot = {
     FRONT: 'FRONT_0',
     FRONT_FACING: 'FRONT_0',
+    FRONT_30: 'GEN_AZIM_30',
+    'FRONT_/_30°_RIGHT': 'GEN_AZIM_30',
     RIGHT: 'RIGHT_90',
     RIGHT_SIDE: 'RIGHT_90',
     RIGHT_PROFILE: 'RIGHT_90',
+    RIGHT_90: 'RIGHT_90',
+    'RIGHT_PROFILE_(90°)': 'RIGHT_90',
+    REAR_150: 'GEN_AZIM_150',
+    'REAR_/_150°_RIGHT': 'GEN_AZIM_150',
     BACK: 'BACK_180',
     REAR: 'BACK_180',
+    BACK_210: 'GEN_AZIM_210',
+    'BACK_/_210°_LEFT': 'GEN_AZIM_210',
     LEFT: 'LEFT_270',
     LEFT_SIDE: 'LEFT_270',
     LEFT_PROFILE: 'LEFT_270',
+    LEFT_270: 'LEFT_270',
+    'LEFT_PROFILE_(270°)': 'LEFT_270',
+    FRONT_330: 'GEN_AZIM_330',
+    'FRONT_/_330°_LEFT': 'GEN_AZIM_330',
     THREE_QUARTER: 'OBLIQUE_45',
     '3_4': 'OBLIQUE_45',
     ISOMETRIC: 'OBLIQUE_45',
+    TOP_RIGHT_CORNER: 'OBLIQUE_45',
+    TOP_LEFT_CORNER: 'OBLIQUE_315',
     TOP: 'TOP_ELEV',
     BOTTOM: 'BOTTOM_ELEV',
   };
 
   let slot = mapTokenToSlot[effectiveVp] || null;
   let ambiguity = null;
+  if (!slot && isGen && (item.azimuth_deg !== undefined || item.azimuth !== undefined)) {
+    const rawAz = Number(item.azimuth_deg ?? item.azimuth);
+    if (!Number.isNaN(rawAz)) {
+      const normAz = ((Math.round(rawAz) % 360) + 360) % 360;
+      slot = normAz === 90 ? 'RIGHT_90' : normAz === 270 ? 'LEFT_270' : `GEN_AZIM_${normAz}`;
+    }
+  }
   if (!slot) {
     if (['SIDE', 'SIDE_PROFILE', 'PROFILE', 'LATERAL'].includes(effectiveVp)) {
       ambiguity = 'AMBIGUOUS_SIDE_POLARITY';
@@ -152,16 +182,25 @@ function resolveViewpointPoseJS(item) {
     }
   }
 
+  const slotSpec = slot && CANONICAL_SLOT_SPECS[slot] ? CANONICAL_SLOT_SPECS[slot] : null;
+  const resolvedAzim = (item.azimuth_deg !== undefined && item.azimuth_deg !== null)
+    ? Number(item.azimuth_deg)
+    : ((isGen && item.azimuth !== undefined && item.azimuth !== null) ? Number(item.azimuth) : (slotSpec ? slotSpec.azimuth_deg : null));
+  const resolvedElev = (item.elevation_deg !== undefined && item.elevation_deg !== null)
+    ? Number(item.elevation_deg)
+    : ((isGen && item.elevation !== undefined && item.elevation !== null) ? Number(item.elevation) : (slotSpec ? slotSpec.elevation_deg : null));
+
   return {
     original_viewpoint: origVp,
     user_corrected_viewpoint: correctedVp,
     effective_viewpoint: effectiveVp,
     canonical_slot: slot,
-    azimuth_deg: slot && CANONICAL_SLOT_SPECS[slot] ? CANONICAL_SLOT_SPECS[slot].azimuth_deg : null,
-    pose_source: correctedVp ? 'user_manual_correction' : (item.pose_source || (slot ? 'metadata_or_vlm' : 'unverified')),
-    pose_certainty: correctedVp ? 'HIGH' : (item.pose_certainty || (slot ? 'MEDIUM' : 'NONE')),
+    azimuth_deg: resolvedAzim,
+    elevation_deg: resolvedElev,
+    pose_source: correctedVp ? 'user_manual_correction' : (item.pose_source || (isGen ? 'zero123pp_canonical' : (slot ? 'metadata_or_vlm' : 'unverified'))),
+    pose_certainty: correctedVp ? 'HIGH' : (item.pose_certainty || (isGen ? 'HIGH' : (slot ? 'MEDIUM' : 'NONE'))),
     ambiguity,
-    is_generated: Boolean(item.is_generated),
+    is_generated: isGen,
   };
 }
 
@@ -235,7 +274,7 @@ export function validateMultiViewSet(candidates, { allowGeneratedViews = false }
         message: `Candidate ${cid} is an AI-generated Zero123++ view; genuine multi-view workflow accepts authentic photographs only unless explicitly opted in.`,
       });
     }
-    const elig = getReconstructionEligibility(raw);
+    const elig = getReconstructionEligibility(raw, { allowGeneratedViews });
     if (!elig.eligible && !raw.manual_adjustment && !raw.manual_override_confirmed) {
       reasons.push({
         code: 'INELIGIBLE_RECONSTRUCTION_INPUT',
@@ -288,7 +327,9 @@ export function validateMultiViewSet(candidates, { allowGeneratedViews = false }
   }
 
   const slotArray = Array.from(slotBuckets.keys());
-  if (deduped.length >= 2 && !slotBuckets.has('FRONT_0')) {
+  const anyGenerated = deduped.some((d) => d.pose.is_generated);
+  const hasSyntheticAnchor = Boolean(allowGeneratedViews && anyGenerated && slotBuckets.size >= 2);
+  if (deduped.length >= 2 && !slotBuckets.has('FRONT_0') && !hasSyntheticAnchor) {
     reasons.push({
       code: 'MISSING_FRONT_ANCHOR',
       message: 'Multi-View Pixal3D requires a canonical FRONT anchor (0°) as Frame 0.',
@@ -308,14 +349,22 @@ export function validateMultiViewSet(candidates, { allowGeneratedViews = false }
 
   const hasOrthogonalComplement = ['RIGHT_90', 'BACK_180', 'LEFT_270'].some((s) => slotBuckets.has(s));
   const missingSlots = [];
-  if (!slotBuckets.has('FRONT_0')) missingSlots.push('FRONT (0°)');
-  if (!hasOrthogonalComplement) missingSlots.push('RIGHT_SIDE (90°), BACK (180°), or LEFT_SIDE (270°)');
+  if (!hasSyntheticAnchor) {
+    if (!slotBuckets.has('FRONT_0')) missingSlots.push('FRONT (0°)');
+    if (!hasOrthogonalComplement) missingSlots.push('RIGHT_SIDE (90°), BACK (180°), or LEFT_SIDE (270°)');
+  }
 
-  if (deduped.length >= 2 && slotBuckets.has('FRONT_0') && !hasOrthogonalComplement) {
+  if (deduped.length >= 2 && slotBuckets.has('FRONT_0') && !hasOrthogonalComplement && !hasSyntheticAnchor) {
     const vpListStr = currentViewpoints.map((v) => v.viewpoint).join(' + ');
     reasons.push({
       code: 'MISSING_ORTHOGONAL_COMPLEMENT',
       message: `Multi-view reconstruction requires at least one compatible orthogonal side or rear view (RIGHT_SIDE 90°, BACK 180°, or LEFT_SIDE 270°). Current set contains: ${vpListStr}.`,
+    });
+  }
+  if (hasSyntheticAnchor) {
+    warnings.push({
+      code: 'SYNTHETIC_MULTIVIEW_OPT_IN',
+      message: 'Using opted-in Zero123++ AI-generated orbital views for Pixal3D-MV reconstruction.',
     });
   }
 
@@ -352,6 +401,7 @@ export function validateMultiViewSet(candidates, { allowGeneratedViews = false }
     verified_viewpoint: pose.effective_viewpoint,
     canonical_slot: pose.canonical_slot,
     azimuth_deg: pose.azimuth_deg,
+    elevation_deg: pose.elevation_deg,
     pose_source: pose.pose_source,
     pose_certainty: pose.pose_certainty,
     is_generated: pose.is_generated,
@@ -441,6 +491,8 @@ export function getEligibleMultiViewInputs(payload, wf2Verified = null, { allowG
     ...(Array.isArray(payload?.scrapedImages) ? payload.scrapedImages : []),
     ...(Array.isArray(payload?.customUploads) ? payload.customUploads : []),
     ...(Array.isArray(payload?.custom_references) ? payload.custom_references : []),
+    ...(Array.isArray(payload?.generatedViews) ? payload.generatedViews : []),
+    ...(Array.isArray(payload?.wf2GeneratedViews) ? payload.wf2GeneratedViews : []),
   ];
   const byId = new Map();
   for (const c of candidatesPool) {
@@ -465,10 +517,17 @@ export function getEligibleMultiViewInputs(payload, wf2Verified = null, { allowG
   for (const item of sourceList) {
     if (!item) continue;
     if (typeof item === 'object') {
-      if (item.is_generated && !allowGeneratedViews) continue;
-      if (item.is_generated && item.quality_gate_status === 'REJECTED') continue;
+      if (item.is_generated) {
+        if (!allowGeneratedViews) continue;
+        if (item.quality_gate_status === 'REJECTED') continue;
+      } else if (
+        item.reconstruction_eligible === false &&
+        !item.manual_adjustment &&
+        !item.manual_override_confirmed
+      ) {
+        continue;
+      }
       if (item.technical_usable === false) continue;
-      if (item.reconstruction_eligible === false && !item.manual_adjustment && !item.manual_override_confirmed) continue;
       if (item.is_composite && !item.manual_adjustment && !item.derived_from_composite) continue;
     }
     const url = extractReferenceUrl(item);
@@ -484,6 +543,37 @@ export function getEligibleMultiViewInputs(payload, wf2Verified = null, { allowG
   return eligible;
 }
 
+/**
+ * Automatically selects up to `maxViews` (default 4) complementary views from a pool,
+ * strictly picking at most 1 highest-ranked image per canonical camera slot so duplicate
+ * viewpoint angles (e.g. multiple THREE_QUARTER photos) never block automated WF4.
+ */
+export function autoCurateMultiViewSet(candidates, { allowGeneratedViews = false, maxViews = 4 } = {}) {
+  const eligible = Array.isArray(candidates) ? candidates : [];
+  const slotBest = new Map();
+
+  for (const item of eligible) {
+    const pose = resolveViewpointPoseJS(item);
+    const slot = pose.canonical_slot;
+    if (!slot) continue;
+    if (pose.is_generated && !allowGeneratedViews) continue;
+
+    const specRank = CANONICAL_SLOT_SPECS[slot]?.rank ?? 99;
+    const simScore = Number(item?.visual_sim_to_seed ?? item?.dino_similarity ?? item?.product_confidence ?? 0);
+    const isPrimBoost = (item?.is_best_reference || item?.is_primary_recommendation || item?.ai_recommended) ? 1 : 0;
+
+    const prev = slotBest.get(slot);
+    if (!prev || isPrimBoost > prev.isPrimBoost || (isPrimBoost === prev.isPrimBoost && simScore > prev.simScore)) {
+      slotBest.set(slot, { item, slot, specRank, simScore, isPrimBoost });
+    }
+  }
+
+  return Array.from(slotBest.values())
+    .sort((a, b) => a.specRank - b.specRank)
+    .slice(0, maxViews)
+    .map((entry) => entry.item);
+}
+
 export function buildWorkflow4QueuePayload({
   payload,
   targetId,
@@ -492,7 +582,10 @@ export function buildWorkflow4QueuePayload({
   allowSingleViewFallback = false,
   allowGeneratedViews = false,
 }) {
-  const authenticViews = getEligibleMultiViewInputs(payload, wf2Verified, { allowGeneratedViews });
+  const rawEligibleViews = getEligibleMultiViewInputs(payload, wf2Verified, { allowGeneratedViews });
+  const isManualOverride = Boolean(payload?.manual_multiview_override || allowGeneratedViews);
+  const autoCurated = !isManualOverride ? autoCurateMultiViewSet(rawEligibleViews, { allowGeneratedViews, maxViews: 4 }) : [];
+  const authenticViews = (!isManualOverride && autoCurated.length >= 2) ? autoCurated : rawEligibleViews;
   const readiness = validateMultiViewSet(authenticViews, { allowGeneratedViews });
 
   if (!allowSingleViewFallback && !readiness.ready) {

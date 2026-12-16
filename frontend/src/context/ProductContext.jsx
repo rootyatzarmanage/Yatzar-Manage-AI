@@ -12,11 +12,13 @@ import {
   deleteProduct as deleteProductApi,
   getProducts,
   createProductApi,
+  saveProductState,
   getImageGenerationStatus,
   synthesizeNovelViews,
   uploadCustomReferenceImage,
   checkBackendHealth,
 } from '../services/api';
+import { renderDeterministicViews } from '../services/multiViewRenderer';
 import {
   POLLING_ACTIVE_STATUSES,
   pollAuthoritativeJobUntilTerminal,
@@ -88,7 +90,6 @@ function loadInitialState() {
     } else {
       const tombstones = new Set(readDeletedTombstones());
       const seenIds = new Set();
-      const seenNames = new Set();
       const deduped = [];
       let isolatedTestKept = false;
 
@@ -99,12 +100,6 @@ function loadInitialState() {
         if (p.is_isolated_test || p.id.startsWith('TEST-ISOLATED')) {
           if (isolatedTestKept) continue;
           isolatedTestKept = true;
-        }
-
-        const normKey = (p.name || '').trim().toLowerCase();
-        if (normKey && normKey !== 'untitled product' && !p.is_isolated_test) {
-          if (seenNames.has(normKey)) continue;
-          seenNames.add(normKey);
         }
 
         seenIds.add(p.id);
@@ -143,7 +138,7 @@ export const ProductProvider = ({ children }) => {
   const initialState = useMemo(() => loadInitialState(), []);
   const [products, setProducts] = useState(initialState.products);
   const [activeProductId, setActiveProductId] = useState(initialState.activeProductId);
-  const [currentStage, setCurrentStage] = useState(initialState.currentStage);
+  const [currentStage, setCurrentStageRaw] = useState(initialState.currentStage);
   const [darkMode, setDarkMode] = useState(() => {
     try {
       const saved = localStorage.getItem('yatzar_dark_mode');
@@ -154,13 +149,19 @@ export const ProductProvider = ({ children }) => {
     }
   });
   const [searchQuery, setSearchQuery] = useState('');
-  const [automatedRunState, setAutomatedRunState] = useState(() => ({
-    ...defaultAutomatedRunState,
-    activeProductId: initialState.activeProductId,
-    workflows: buildIdleAutomatedWorkflowsForProduct(
-      initialState.products.find((p) => p.id === initialState.activeProductId) || initialState.products[0]
-    ),
-  }));
+  const [automatedRunsByProduct, setAutomatedRunsByProduct] = useState(() => {
+    const initProd = initialState.products.find((p) => p.id === initialState.activeProductId) || initialState.products[0];
+    if (!initProd) return {};
+    return {
+      [initProd.id]: {
+        ...defaultAutomatedRunState,
+        activeProductId: initProd.id,
+        totalDurationSec: initProd?.automatedRunMeta?.totalDurationSec || 0,
+        startedAt: initProd?.automatedRunMeta?.startedAt || null,
+        workflows: buildIdleAutomatedWorkflowsForProduct(initProd),
+      },
+    };
+  });
   const [researchJobs, setResearchJobs] = useState({});
   const [reconstructionJobs, setReconstructionJobs] = useState({});
   const [notifications, setNotifications] = useState([]);
@@ -168,12 +169,48 @@ export const ProductProvider = ({ children }) => {
     const ap = initialState.products.find((p) => p.id === initialState.activeProductId) || initialState.products[0];
     return ap?.workflowMode || 'img23d_scraped';
   });
-  const [isGeneratingViews, setIsGeneratingViews] = useState(false);
+  const [pipelineMode, setPipelineModeState] = useState(() => {
+    const ap = initialState.products.find((p) => p.id === initialState.activeProductId) || initialState.products[0];
+    if (ap?.pipelineMode) return ap.pipelineMode;
+    if (initialState.currentStage === 6 || ap?.automatedResults) return 'automated';
+    return 'single';
+  });
+  const [generatingViewsByProduct, setGeneratingViewsByProduct] = useState({});
   const [viewGenStatus, setViewGenStatus] = useState(null);
 
   const activeProduct = useMemo(() => {
     return products.find((p) => p.id === activeProductId) || products[0] || createCleanProduct('PROD-FALLBACK');
   }, [products, activeProductId]);
+
+  const automatedRunState = useMemo(() => {
+    const existing = automatedRunsByProduct[activeProductId];
+    if (existing) return existing;
+    return {
+      ...defaultAutomatedRunState,
+      activeProductId,
+      totalDurationSec: activeProduct?.automatedRunMeta?.totalDurationSec || 0,
+      startedAt: activeProduct?.automatedRunMeta?.startedAt || null,
+      workflows: buildIdleAutomatedWorkflowsForProduct(activeProduct),
+    };
+  }, [automatedRunsByProduct, activeProduct, activeProductId]);
+
+  const isGeneratingViews = Boolean(generatingViewsByProduct[activeProductId]);
+
+  const updateAutomatedRunForProduct = useCallback((targetId, updater) => {
+    if (!targetId) return;
+    setAutomatedRunsByProduct((prev) => {
+      const p = productsRef.current.find((x) => x.id === targetId);
+      const base = prev[targetId] || {
+        ...defaultAutomatedRunState,
+        activeProductId: targetId,
+        totalDurationSec: p?.automatedRunMeta?.totalDurationSec || 0,
+        startedAt: p?.automatedRunMeta?.startedAt || null,
+        workflows: buildIdleAutomatedWorkflowsForProduct(p),
+      };
+      const nextVal = typeof updater === 'function' ? updater(base) : { ...base, ...updater };
+      return { ...prev, [targetId]: nextVal };
+    });
+  }, []);
 
   const activeProductRef = useRef(activeProduct);
   const activeIdRef = useRef(activeProductId);
@@ -313,6 +350,35 @@ export const ProductProvider = ({ children }) => {
     return () => clearTimeout(timer);
   }, [products, activeProductId, currentStage]);
 
+  const lastSavedProductSigRef = useRef(new Map());
+
+  // Durable SQLite persistence for tried products & their workflow outputs
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      for (const p of products) {
+        if (!p?.id || deletedProductIdsRef.current.has(p.id) || p.is_isolated_test) continue;
+        const hasProgress = Boolean(
+          (p.name && p.name.trim()) ||
+          (p.modelNumber && p.modelNumber.trim()) ||
+          (p.thumbnail && p.thumbnail.trim()) ||
+          (p.seed_image && p.seed_image.trim()) ||
+          (Array.isArray(p.scrapedImages) && p.scrapedImages.length > 0) ||
+          (Array.isArray(p.generatedViews) && p.generatedViews.length > 0) ||
+          (Array.isArray(p.wf2GeneratedViews) && p.wf2GeneratedViews.length > 0) ||
+          p.modelUrl ||
+          p.directModelUrl ||
+          p.automatedResults
+        );
+        if (!hasProgress) continue;
+        const sig = `${p.updated_at || 0}:${p.currentStage || 0}:${p.scrapedImages?.length || 0}:${p.generatedViews?.length || 0}:${p.wf2GeneratedViews?.length || 0}:${p.directModelUrl || ''}:${p.modelUrl || ''}:${JSON.stringify(p.automatedResults || {}).length}`;
+        if (lastSavedProductSigRef.current.get(p.id) === sig) continue;
+        lastSavedProductSigRef.current.set(p.id, sig);
+        saveProductState(p.id, p).catch(() => { });
+      }
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [products]);
+
   const addNotification = useCallback((message, type = 'info') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setNotifications((prev) => [...prev, { id, message, type, timestamp: Date.now() }]);
@@ -333,26 +399,33 @@ export const ProductProvider = ({ children }) => {
     const targetId = id || activeIdRef.current;
     if (!targetId || deletedProductIdsRef.current.has(targetId)) return;
 
-    setProducts((prev) => prev.map((p) => (p.id === targetId ? { ...p, ...fields } : p)));
+    // Never allow field edits to overwrite primary key `id` (prevents duplicate-ID collisions & disappearing products)
+    const { id: _ignoredPrimaryId, ...safeFields } = fields || {};
+    const stamped = { ...safeFields, updated_at: safeFields?.updated_at ?? (Date.now() / 1000) };
+    setProducts((prev) => prev.map((p) => (p.id === targetId ? { ...p, ...stamped } : p)));
 
-    if (fields?.id && fields.id !== targetId && targetId === activeIdRef.current) {
-      setActiveProductId(fields.id);
-    }
-    if (fields?.modelUrl === null) {
+    if (safeFields?.modelUrl === null) {
       setReconstructionJobs((prev) => {
         const next = { ...prev };
         delete next[targetId];
-        if (fields.id) delete next[fields.id];
         return next;
       });
     }
   }, []);
 
+  const setCurrentStage = useCallback((nextStage) => {
+    setCurrentStageRaw((prev) => {
+      const resolved = typeof nextStage === 'function' ? nextStage(prev) : nextStage;
+      const aid = activeIdRef.current;
+      if (aid && !deletedProductIdsRef.current.has(aid)) {
+        updateProductById(aid, { currentStage: resolved });
+      }
+      return resolved;
+    });
+  }, [updateProductById]);
+
   const updateActiveProduct = useCallback((fields) => {
     const currentId = activeProductRef.current?.id || activeIdRef.current;
-    if (fields?.id && fields.id !== currentId) {
-      setActiveProductId(fields.id);
-    }
     updateProductById(currentId, fields);
   }, [updateProductById]);
 
@@ -475,6 +548,8 @@ export const ProductProvider = ({ children }) => {
       reconstructionInputLineage: res.input_lineage || res.result?.input_lineage || null,
       qaWarnings: res.qa_warnings || res.result?.qa_warnings || res.job?.result?.qa_warnings || [],
       validationResult: res.validation || res.result?.validation || res.job?.result?.validation || null,
+      cleanupPreview: res.cleanup_preview || res.result?.cleanup_preview || res.job?.result?.cleanup_preview || null,
+      cleanupComparisons: res.cleanup_comparisons || res.result?.cleanup_comparisons || res.job?.result?.cleanup_comparisons || [],
       isMultiviewResult: Boolean(res.is_multiview || res.result?.is_multiview),
       meshStatus: res.result?.status || res.mesh_status || 'MODEL_READY',
       status: '3D READY',
@@ -507,7 +582,7 @@ export const ProductProvider = ({ children }) => {
           }
         }
       }
-    }).catch(() => {});
+    }).catch(() => { });
 
     getReconstructionStatus(targetPid).then((res) => {
       if (cancelled || isStaleProductOperation(targetPid, epochAtStart)) return;
@@ -520,12 +595,32 @@ export const ProductProvider = ({ children }) => {
           applyReconstructionCompletion(targetPid, res, '', epochAtStart);
         }
       }
-    }).catch(() => {});
+    }).catch(() => { });
 
     return () => {
       cancelled = true;
     };
   }, [activeProductId, updateProductById, buildResearchUpdateFields, applyReconstructionCompletion, isStaleProductOperation]);
+
+  // Initialize automated dashboard snapshot ONLY when a product has no map entry yet (never clobbers running products)
+  useEffect(() => {
+    if (!activeProductId) return;
+    setAutomatedRunsByProduct((prev) => {
+      if (prev[activeProductId]) return prev;
+      const p = productsRef.current.find((x) => x.id === activeProductId);
+      if (!p) return prev;
+      return {
+        ...prev,
+        [activeProductId]: {
+          ...defaultAutomatedRunState,
+          activeProductId,
+          totalDurationSec: p?.automatedRunMeta?.totalDurationSec || 0,
+          startedAt: p?.automatedRunMeta?.startedAt || null,
+          workflows: buildIdleAutomatedWorkflowsForProduct(p),
+        },
+      };
+    });
+  }, [activeProductId]);
 
   // Hydrate persistent SQLite products authoritatively without resurrecting deleted products
   useEffect(() => {
@@ -540,6 +635,7 @@ export const ProductProvider = ({ children }) => {
         });
         const localTombstones = readDeletedTombstones();
         if (res.products.length > 0 || srvDeleted.length > 0) {
+          let activeAfterReconcile = null;
           setProducts((prev) => {
             const reconciled = reconcileProductsWithBackend({
               localProducts: prev,
@@ -547,11 +643,26 @@ export const ProductProvider = ({ children }) => {
               deletedProductIds: srvDeleted,
               localTombstones,
             });
-            return reconciled.length > 0 ? reconciled : [createCleanProduct()];
+            const nextList = reconciled.length > 0 ? reconciled : [createCleanProduct()];
+            activeAfterReconcile = nextList.find((x) => x.id === activeIdRef.current) || nextList[0] || null;
+            return nextList;
+          });
+          setAutomatedRunsByProduct((prev) => {
+            if (!activeAfterReconcile || prev[activeAfterReconcile.id]?.isRunning) return prev;
+            return {
+              ...prev,
+              [activeAfterReconcile.id]: {
+                ...defaultAutomatedRunState,
+                activeProductId: activeAfterReconcile.id,
+                totalDurationSec: activeAfterReconcile?.automatedRunMeta?.totalDurationSec || 0,
+                startedAt: activeAfterReconcile?.automatedRunMeta?.startedAt || null,
+                workflows: buildIdleAutomatedWorkflowsForProduct(activeAfterReconcile),
+              },
+            };
           });
         }
       }
-    }).catch(() => {});
+    }).catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -601,6 +712,15 @@ export const ProductProvider = ({ children }) => {
     addNotification('Isolated test product and all temporary run artifacts purged.', 'info');
   }, [addNotification, bumpProductEpoch]);
 
+  const setPipelineMode = useCallback((nextMode) => {
+    const normalized = nextMode === 'automated' ? 'automated' : 'single';
+    setPipelineModeState(normalized);
+    const currentId = activeIdRef.current;
+    if (currentId && !deletedProductIdsRef.current.has(currentId)) {
+      updateProductById(currentId, { pipelineMode: normalized });
+    }
+  }, [updateProductById]);
+
   /**
    * Safe product switching: decoupled from backend worker lifecycle.
    * Restores per-product comparison/workflow view state cleanly without cross-product contamination.
@@ -612,10 +732,12 @@ export const ProductProvider = ({ children }) => {
     if (prod?.workflowMode) {
       setWorkflowMode(prod.workflowMode);
     }
+    const inferredPipelineMode = prod?.pipelineMode || (prod?.currentStage === 6 || prod?.automatedResults ? 'automated' : 'single');
+    setPipelineModeState(inferredPipelineMode);
     if (prod && prod.currentStage !== undefined) {
-      setCurrentStage(prod.currentStage);
+      setCurrentStageRaw(prod.currentStage);
     } else {
-      setCurrentStage(0);
+      setCurrentStageRaw(0);
     }
   }, []);
 
@@ -627,8 +749,9 @@ export const ProductProvider = ({ children }) => {
     setProducts((prev) => [newProduct, ...prev]);
     setActiveProductId(newProduct.id);
     setWorkflowMode(newProduct.workflowMode);
-    setCurrentStage(0);
-    createProductApi(newProduct).catch(() => {});
+    setPipelineModeState(newProduct.pipelineMode || 'single');
+    setCurrentStageRaw(0);
+    createProductApi(newProduct).catch(() => { });
   }, []);
 
   const applyUserSelectionUpdate = useCallback((targetId, updaterOrNextSel, options = {}) => {
@@ -667,20 +790,20 @@ export const ProductProvider = ({ children }) => {
       is_manual_selection: nextUserSel.is_manual_override,
       ...(primaryChanged || options.clearDownstream
         ? {
-            modelUrl: null,
-            model_3d: null,
-            modelPath: null,
-            rawModelUrl: null,
-            reconstructionArtifacts: [],
-            model_reference_url: null,
-            meshStats: null,
-            reconstructionDuration: null,
-            reconstruction_duration_sec: null,
-            validationResult: null,
-            renderedViews: null,
-            renderedDimensions: null,
-            referenceSheetGeneratedAt: null,
-          }
+          modelUrl: null,
+          model_3d: null,
+          modelPath: null,
+          rawModelUrl: null,
+          reconstructionArtifacts: [],
+          model_reference_url: null,
+          meshStats: null,
+          reconstructionDuration: null,
+          reconstruction_duration_sec: null,
+          validationResult: null,
+          renderedViews: null,
+          renderedDimensions: null,
+          referenceSheetGeneratedAt: null,
+        }
         : {}),
     };
 
@@ -821,17 +944,27 @@ export const ProductProvider = ({ children }) => {
       if (remainingProducts.length > 0) {
         setActiveProductId(remainingProducts[0].id);
         setWorkflowMode(remainingProducts[0].workflowMode || 'img23d_scraped');
-        setCurrentStage(remainingProducts[0].currentStage || 0);
+        setCurrentStageRaw(remainingProducts[0].currentStage || 0);
       } else {
         const fresh = createCleanProduct();
         remainingProducts.push(fresh);
         setActiveProductId(fresh.id);
         setWorkflowMode(fresh.workflowMode);
-        setCurrentStage(0);
+        setCurrentStageRaw(0);
       }
     }
 
     setProducts(remainingProducts);
+    setAutomatedRunsByProduct((prev) => {
+      const next = { ...prev };
+      delete next[idToDelete];
+      return next;
+    });
+    setGeneratingViewsByProduct((prev) => {
+      const next = { ...prev };
+      delete next[idToDelete];
+      return next;
+    });
     setResearchJobs((prev) => {
       const next = { ...prev };
       delete next[idToDelete];
@@ -1071,11 +1204,14 @@ export const ProductProvider = ({ children }) => {
     const isExplicitMVMode = currentWfMode === 'multiview_explicit' || Boolean(payload.force_multiview);
     const allowGen = Boolean(payload.allow_generated_views);
 
-    const refImage = extractReferenceUrl(payload.reference_image)
+    const refImage = (currentWfMode === 'img23d_direct'
+      ? extractReferenceUrl(payload.thumbnail || payload.seed_image)
+      : '')
+      || extractReferenceUrl(payload.reference_image)
       || extractReferenceUrl(payload.selected_reference)
       || extractReferenceUrl(payload.best_reference)
       || extractReferenceUrl(resolvedSel.primaryReference)
-      || (currentWfMode === 'img23d_direct' ? extractReferenceUrl(payload.thumbnail || payload.seed_image) : '')
+      || extractReferenceUrl(payload.thumbnail || payload.seed_image)
       || '';
 
     const mvEligible = isExplicitMVMode
@@ -1088,8 +1224,8 @@ export const ProductProvider = ({ children }) => {
     const chosenList = isExplicitMVMode
       ? (mvReadiness?.ordered_views?.length ? mvReadiness.ordered_views : mvEligible)
       : (Array.isArray(payload.approved_views) && payload.approved_views.length > 0
-          ? payload.approved_views
-          : (resolvedSel.selectedList.length > 0 ? resolvedSel.selectedList : []));
+        ? payload.approved_views
+        : (resolvedSel.selectedList.length > 0 ? resolvedSel.selectedList : []));
 
     if (isExplicitMVMode && (!mvReadiness?.ready || chosenList.length < 2)) {
       const insuffMsg = mvReadiness?.summary_message || `Multi-View Pixal3D requires at least 2 distinct compatible real views (currently ${chosenList.length}). Multi-View Pixal3D will not silently downgrade.`;
@@ -1263,7 +1399,7 @@ export const ProductProvider = ({ children }) => {
     const seed = options.seed ?? prod?.seed ?? ZERO123_DEFAULT_SEED;
     const profileId = options.profile_id || prod?.zero123_profile_id || ZERO123_DEFAULT_PROFILE;
 
-    setIsGeneratingViews(true);
+    setGeneratingViewsByProduct((prev) => ({ ...prev, [pId]: true }));
     addNotification(`Synthesizing 6 canonical viewpoints via Zero123++ (seed=${seed}, profile=${profileId})...`, 'info');
 
     try {
@@ -1312,6 +1448,7 @@ export const ProductProvider = ({ children }) => {
         const existingScraped = (currentProd?.scrapedImages || []).filter((img) => !img.is_generated);
         updateProductById(pId, {
           generatedViews: genViews,
+          generatedViewsCleanupPreview: res.cleanup_preview || null,
           scrapedImages: [...existingScraped, ...genViews],
           imagesCount: existingScraped.length + genViews.length,
           seed,
@@ -1336,16 +1473,20 @@ export const ProductProvider = ({ children }) => {
       addNotification(`Generation error: ${err.message}`, 'error');
       return null;
     } finally {
-      setIsGeneratingViews(false);
+      setGeneratingViewsByProduct((prev) => {
+        const next = { ...prev };
+        delete next[pId];
+        return next;
+      });
     }
   }, [updateProductById, addNotification, isStaleProductOperation]);
 
   const directReconstructWithoutScraping = useCallback(async (productPayload) => {
     const payload = productPayload || activeProductRef.current;
     const targetId = payload.id || activeIdRef.current;
-    const refImage = extractReferenceUrl(payload.selected_reference)
-      || extractReferenceUrl(payload.best_reference)
-      || extractReferenceUrl(payload.thumbnail || payload.seed_image);
+    const refImage = extractReferenceUrl(payload.thumbnail || payload.seed_image)
+      || extractReferenceUrl(payload.selected_reference)
+      || extractReferenceUrl(payload.best_reference);
 
     if (!refImage) {
       addNotification('Please upload an image before direct 3D generation.', 'error');
@@ -1398,40 +1539,51 @@ export const ProductProvider = ({ children }) => {
   }, [activeProduct]);
 
   useEffect(() => {
-    if (!activeProduct || automatedRunState.isRunning) return;
-    if (automatedRunState.activeProductId && automatedRunState.activeProductId !== activeProduct.id) {
-      setAutomatedRunState({
-        ...defaultAutomatedRunState,
-        activeProductId: activeProduct.id,
-        workflows: idleDashboardWorkflows,
-      });
-      return;
-    }
-
-    setAutomatedRunState((prev) => {
-      const nextWf = { ...prev.workflows };
+    if (!activeProduct) return;
+    setAutomatedRunsByProduct((prev) => {
+      const current = prev[activeProduct.id];
+      if (current?.isRunning) return prev;
+      if (!current) {
+        return {
+          ...prev,
+          [activeProduct.id]: {
+            ...defaultAutomatedRunState,
+            activeProductId: activeProduct.id,
+            totalDurationSec: activeProduct?.automatedRunMeta?.totalDurationSec || 0,
+            startedAt: activeProduct?.automatedRunMeta?.startedAt || null,
+            workflows: idleDashboardWorkflows,
+          },
+        };
+      }
+      let changed = false;
+      const nextWf = { ...current.workflows };
       for (const k of ['wf1', 'wf2', 'wf3', 'wf4']) {
         const derived = idleDashboardWorkflows[k];
-        if (derived.status === 'COMPLETED' && prev.workflows[k]?.status !== 'COMPLETED') {
+        if (derived.status === 'COMPLETED' && current.workflows[k]?.status !== 'COMPLETED') {
           nextWf[k] = derived;
+          changed = true;
         }
       }
+      if (!changed) return prev;
       return {
         ...prev,
-        activeProductId: activeProduct.id,
-        workflows: nextWf,
+        [activeProduct.id]: {
+          ...current,
+          activeProductId: activeProduct.id,
+          workflows: nextWf,
+        },
       };
     });
-  }, [activeProduct, automatedRunState.isRunning, automatedRunState.activeProductId, idleDashboardWorkflows]);
+  }, [activeProduct, idleDashboardWorkflows]);
 
   const extractProductSeedImage = useCallback((prod) => {
     if (!prod) return '';
-    return prod.selected_reference?.url
+    return prod.thumbnail
+      || prod.seed_image
+      || prod.selected_reference?.url
       || prod.best_reference?.url
       || (prod.scrapedImages && prod.scrapedImages.find((i) => i.is_selected_reference)?.url)
       || (prod.scrapedImages && prod.scrapedImages.find((i) => i.status === 'VERIFIED' && i.reconstruction_eligible !== false)?.url)
-      || prod.thumbnail
-      || prod.seed_image
       || '';
   }, []);
 
@@ -1452,71 +1604,87 @@ export const ProductProvider = ({ children }) => {
     onPatchWf2,
   }) => {
     const t0 = Date.now();
-    const startRes = await startResearchJob({
-      ...payload,
-      id: targetId,
-      product_id: targetId,
-      force_restart: true,
-    }, { signal });
-    const researchJobId = startRes?.job?.job_id || targetId;
+    const overrideAnchor = payload?.override_anchor || null;
+    let researchJobId = payload?.researchJobId || targetId;
+    let researchElapsed = Number(payload?.researchDurationSec || 0);
+    let researchOutcome = null;
+    let imgs = Array.isArray(payload?.scrapedImages) ? payload.scrapedImages : [];
+    let authImgs = imgs.filter((i) => (i.validation_status || i.status) === 'VERIFIED');
+    let anchorPick = overrideAnchor
+      ? { anchor: overrideAnchor, reason: 'User manually selected from scraped candidates' }
+      : null;
 
-    onPatchWf2({
-      researchJobId,
-      current_phase: 'Searching authentic product photos...',
-    });
+    if (!(overrideAnchor && payload?.reuse_existing_research && imgs.length > 0)) {
+      const startRes = await startResearchJob({
+        ...payload,
+        id: targetId,
+        product_id: targetId,
+        force_restart: true,
+      }, { signal });
+      researchJobId = startRes?.job?.job_id || targetId;
 
-    const researchOutcome = await pollAuthoritativeJobUntilTerminal({
-      fetchStatus: () => getResearchStatus(researchJobId, { signal }),
-      intervalMs: 2000,
-      signal,
-      onProgress: (job) => {
-        const pct = Math.round((job.progress || 0.1) * 50);
-        onPatchWf2({
-          progress: Math.max(pct, 10),
-          current_phase: job.current_phase || 'Researching web candidates...',
-        });
-      },
-    });
+      onPatchWf2({
+        researchJobId,
+        researchJob: startRes?.job || { job_id: researchJobId, status: 'QUEUED', created_at: t0 / 1000 },
+        current_phase: 'Searching authentic product photos...',
+      });
 
-    if (researchOutcome.state === 'DISCONNECTED') {
-      const err = new Error(researchOutcome.error || 'Backend disconnected during WF2 research');
-      err.is_connectivity_error = true;
-      throw err;
+      researchOutcome = await pollAuthoritativeJobUntilTerminal({
+        fetchStatus: () => getResearchStatus(researchJobId, { signal }),
+        intervalMs: 2000,
+        signal,
+        onProgress: (job) => {
+          const pct = Math.round((job.progress || 0.1) * 50);
+          onPatchWf2({
+            progress: Math.max(pct, 10),
+            researchJob: job,
+            current_phase: job.current_phase || 'Researching web candidates...',
+          });
+        },
+      });
+
+      if (researchOutcome.state === 'DISCONNECTED') {
+        const err = new Error(researchOutcome.error || 'Backend disconnected during WF2 research');
+        err.is_connectivity_error = true;
+        throw err;
+      }
+      if (researchOutcome.state === 'CANCELLED' || researchOutcome.state === 'INTERRUPTED' || researchOutcome.state === 'CLIENT_ABORTED') {
+        return {
+          outcomeState: researchOutcome.state,
+          error: researchOutcome.error,
+        };
+      }
+      if (researchOutcome.state !== 'COMPLETED') {
+        throw new Error(researchOutcome.error || 'Research step failed');
+      }
+
+      let results = researchOutcome.statusResponse?.results;
+      if (!results) {
+        results = await getResearchResults(researchJobId);
+      }
+
+      researchElapsed = parseFloat(((Date.now() - t0) / 1000).toFixed(1));
+      const latestProd = productsRef.current.find((p) => p.id === targetId) || payload;
+      const researchFields = buildResearchUpdateFields(results, latestProd);
+      if (!isStaleProductOperation(targetId, opEpoch)) {
+        updateProductById(targetId, researchFields);
+      }
+
+      imgs = researchFields.scrapedImages || [];
+      authImgs = imgs.filter((i) => (i.validation_status || i.status) === 'VERIFIED');
+      if (!anchorPick) {
+        anchorPick = selectEligibleWf2Anchor(results);
+      }
     }
-    if (researchOutcome.state === 'CANCELLED' || researchOutcome.state === 'INTERRUPTED' || researchOutcome.state === 'CLIENT_ABORTED') {
-      return {
-        outcomeState: researchOutcome.state,
-        error: researchOutcome.error,
-      };
-    }
-    if (researchOutcome.state !== 'COMPLETED') {
-      throw new Error(researchOutcome.error || 'Research step failed');
-    }
 
-    let results = researchOutcome.statusResponse?.results;
-    if (!results) {
-      results = await getResearchResults(researchJobId);
-    }
-
-    const researchElapsed = parseFloat(((Date.now() - t0) / 1000).toFixed(1));
-    const latestProd = productsRef.current.find((p) => p.id === targetId) || payload;
-    const researchFields = buildResearchUpdateFields(results, latestProd);
-    if (!isStaleProductOperation(targetId, opEpoch)) {
-      updateProductById(targetId, researchFields);
-    }
-
-    const imgs = researchFields.scrapedImages || [];
-    const authImgs = imgs.filter((i) => (i.validation_status || i.status) === 'VERIFIED');
-    const anchorPick = selectEligibleWf2Anchor(results);
-
-    if (!anchorPick.anchor) {
+    if (!anchorPick?.anchor) {
       return {
         outcomeState: 'PAUSED',
         researchElapsed,
         scrapedImages: imgs,
         authenticCount: authImgs.length,
         candidateCount: imgs.length,
-        pauseReason: anchorPick.reason,
+        pauseReason: anchorPick?.reason || 'No eligible anchor candidate found.',
         verifiedPool: authImgs,
       };
     }
@@ -1528,15 +1696,22 @@ export const ProductProvider = ({ children }) => {
     onPatchWf2({
       progress: 55,
       researchDurationSec: researchElapsed,
+      researchJob: researchOutcome?.statusResponse?.job || {
+        job_id: researchJobId,
+        status: 'COMPLETED',
+        execution_elapsed_sec: researchElapsed,
+      },
       scrapedImages: imgs,
       authenticCount: authImgs.length,
       candidateCount: imgs.length,
       anchorCandidate: anchorPick.anchor,
-      current_phase: 'Synthesizing 6 views from verified anchor (Zero123++)...',
+      passedReferences: [anchorPick.anchor],
+      current_phase: 'Synthesizing 6 views from selected scraped anchor (Zero123++)...',
     });
 
     const tSynth = Date.now();
     let genJobId = null;
+    let lastGenJob = null;
     const synthResult = await synthesizeNovelViews({
       product_id: targetId,
       selected_reference: anchorPick.anchor,
@@ -1548,11 +1723,17 @@ export const ProductProvider = ({ children }) => {
       signal,
       onJobSubmitted: (jobObj) => {
         genJobId = jobObj?.job_id || null;
-        onPatchWf2({ generationJobId: genJobId, progress: 65 });
+        lastGenJob = jobObj || lastGenJob;
+        onPatchWf2({ generationJobId: genJobId, generationJob: jobObj || null, progress: 65 });
       },
       onProgress: (jobObj) => {
+        lastGenJob = jobObj || lastGenJob;
         const pct = 60 + Math.round((jobObj?.progress || 0.2) * 35);
-        onPatchWf2({ progress: Math.min(95, pct) });
+        onPatchWf2({
+          progress: Math.min(95, pct),
+          generationJob: jobObj || null,
+          current_phase: jobObj?.current_phase || 'Synthesizing 6 views from verified anchor (Zero123++)...',
+        });
       },
     });
 
@@ -1593,7 +1774,11 @@ export const ProductProvider = ({ children }) => {
       authenticCount: authImgs.length,
       candidateCount: imgs.length,
       anchorCandidate: anchorPick.anchor,
+      passedReferences: [anchorPick.anchor],
+      researchJobId,
+      generationJob: lastGenJob,
       views: wf2Views,
+      cleanupPreview: synthResult.cleanup_preview || null,
       generationJobId: genJobId || synthResult.job_id || null,
       qualitySummary: {
         totalViews: wf2Views.length,
@@ -1605,10 +1790,243 @@ export const ProductProvider = ({ children }) => {
     };
   }, [buildResearchUpdateFields, isStaleProductOperation, updateProductById]);
 
+  /**
+   * Executes Workflow 5: 3D -> 4 Canonical Snapshots -> Multi-View 3D (No Scraping).
+   * Reuses an existing Single-View 3D GLB if available (or generates one first),
+   * renders Front/Right/Back/Left studio snapshots offscreen via Three.js, uploads them,
+   * and executes Pixal3D Multi-View reconstruction without any web scraping.
+   */
+  const executeAutomatedWf5Step = useCallback(async ({
+    payload,
+    targetId,
+    seedImage,
+    baseModelUrl: providedBaseModelUrl = null,
+    opEpoch,
+    signal,
+    onPatchWf5,
+    onWf3FallbackDone = null,
+  }) => {
+    const t0 = Date.now();
+    let baseModelUrl = providedBaseModelUrl || payload?.directModelUrl || null;
+
+    if (!baseModelUrl) {
+      if (!seedImage) {
+        throw new Error('A seed image is required for Workflow 5 when no Single-View 3D model exists yet.');
+      }
+      onPatchWf5({
+        progress: 12,
+        current_phase: 'Generating base Single-View 3D GLB (no scraping)...',
+      });
+      const wf3TargetId = `${targetId}_direct3d`;
+      const svQueueRes = await queueReconstruction({
+        product_id: wf3TargetId,
+        product_title: `${payload.name || 'Product'} (Base Single-View 3D)`,
+        product_sku: `${payload.modelNumber || payload.id}-DIRECT`,
+        reference_image: seedImage,
+        profile_id: payload.pixal3d_profile_id || PIXAL3D_SV_DEFAULT_PROFILE,
+        engine: 'Pixal3D',
+        single_view_only: true,
+        approved_views: [],
+      });
+      const svJobId = svQueueRes?.job_id || wf3TargetId;
+      const svOutcome = await pollAuthoritativeJobUntilTerminal({
+        fetchStatus: () => getReconstructionStatus(svJobId, { signal }),
+        intervalMs: 2000,
+        signal,
+        onProgress: (job) => {
+          onPatchWf5({
+            progress: Math.max(12, Math.min(28, Math.round(12 + (job?.progress || 0.2) * 16))),
+            current_phase: `Base Single-View 3D: ${job?.current_phase || 'Reconstructing...'}`,
+          });
+        },
+      });
+      if (svOutcome.state === 'DISCONNECTED') {
+        const err = new Error(svOutcome.error || 'Backend disconnected during base 3D generation');
+        err.is_connectivity_error = true;
+        throw err;
+      }
+      if (svOutcome.state === 'CANCELLED' || svOutcome.state === 'INTERRUPTED' || svOutcome.state === 'CLIENT_ABORTED') {
+        return { outcomeState: svOutcome.state, error: svOutcome.error };
+      }
+      if (svOutcome.state !== 'COMPLETED') {
+        throw new Error(svOutcome.error || 'Base single-view 3D generation failed');
+      }
+      const svSt = svOutcome.statusResponse;
+      baseModelUrl = svSt.model_url || svSt.job?.result?.model_url || svSt.job?.model_url;
+      const svStats = svSt.mesh_stats || svSt.job?.result?.mesh_stats || svSt.job?.result?.mesh_telemetry;
+      if (!baseModelUrl) {
+        throw new Error('Base single-view reconstruction completed without a GLB URL.');
+      }
+      if (!isStaleProductOperation(targetId, opEpoch)) {
+        updateProductById(targetId, { directModelUrl: baseModelUrl, directMeshStats: svStats });
+        if (onWf3FallbackDone) {
+          onWf3FallbackDone({ modelUrl: baseModelUrl, meshStats: svStats, statusResponse: svSt });
+        }
+      }
+    }
+
+    if (signal?.aborted) {
+      return { outcomeState: 'CLIENT_ABORTED', error: 'Client aborted Workflow 5.' };
+    }
+
+    onPatchWf5({
+      progress: 32,
+      baseModelUrl,
+      current_phase: 'Auto-capturing 4 canonical angles from 3D model (Front, Right, Back, Left)...',
+    });
+
+    const renderRes = await renderDeterministicViews(baseModelUrl, { width: 768, height: 768, fov: 20 });
+    const slotDefs = [
+      { key: 'front', vp: 'FRONT', slot: 'FRONT_0', angle: 'Front 0°', azim: 0 },
+      { key: 'right', vp: 'RIGHT', slot: 'RIGHT_90', angle: 'Right 90°', azim: 90 },
+      { key: 'back', vp: 'BACK', slot: 'BACK_180', angle: 'Back 180°', azim: 180 },
+      { key: 'left', vp: 'LEFT', slot: 'LEFT_270', angle: 'Left 270°', azim: 270 },
+    ];
+
+    const uploadedSnapshots = [];
+    for (const sDef of slotDefs) {
+      const dataUrl = renderRes?.views?.[sDef.key];
+      if (!dataUrl) {
+        throw new Error(`Failed to snapshot '${sDef.key}' angle from base 3D GLB.`);
+      }
+      const upRes = await uploadCustomReferenceImage(targetId, dataUrl, sDef.vp);
+      const cand = upRes?.candidate || {};
+      uploadedSnapshots.push({
+        ...cand,
+        id: cand.id || `wf5-snap-${sDef.key}-${Date.now()}`,
+        url: cand.url || dataUrl,
+        view: sDef.vp,
+        verified_viewpoint: sDef.vp,
+        user_corrected_viewpoint: sDef.vp,
+        canonical_slot: sDef.slot,
+        manual_viewpoint_corrected: true,
+        manual_override_confirmed: true,
+        azimuth_deg: sDef.azim,
+        elevation_deg: 0,
+        calibrated_extrinsics: true,
+        angle: sDef.angle,
+        source: '3D Auto-Snapshot',
+        pose_source: 'deterministic_3d_snapshot',
+        is_generated: false,
+        reconstruction_eligible: true,
+        title: `${payload.name || '3D Model'} Snapshot (${sDef.angle})`,
+      });
+    }
+
+    if (!isStaleProductOperation(targetId, opEpoch)) {
+      updateProductById(targetId, { wf5SnapshotViews: uploadedSnapshots });
+    }
+
+    onPatchWf5({
+      progress: 42,
+      baseModelUrl,
+      snapshotViews: uploadedSnapshots,
+      passedReferences: uploadedSnapshots,
+      current_phase: 'Reconstructing Multi-View Pixal3D from 4 auto-captured 3D snapshots...',
+    });
+
+    const wf5TargetId = `${targetId}_svmv`;
+    const queueRes = await queueReconstruction({
+      product_id: wf5TargetId,
+      product_title: `${payload.name || 'Product'} (3D Snapshots Multi-View)`,
+      product_sku: `${payload.modelNumber || payload.id || targetId}-SVMV`,
+      reference_image: uploadedSnapshots[0].url,
+      selected_reference: uploadedSnapshots[0],
+      selected_image_id: uploadedSnapshots[0].id,
+      selected_image_ids: uploadedSnapshots.map((s) => s.id),
+      selection_source: 'deterministic_3d_snapshot',
+      reference_viewpoint: 'FRONT',
+      allow_generated_views: false,
+      workflow_mode: 'multiview_explicit',
+      engine: 'pixal3d-mv',
+      single_view_only: false,
+      force_multiview: true,
+      approved_views: uploadedSnapshots,
+    });
+
+    const wf5JobId = queueRes?.job_id || wf5TargetId;
+    let lastWf5Job = queueRes?.job || null;
+    onPatchWf5({ jobId: wf5JobId, job: lastWf5Job });
+
+    const mvOutcome = await pollAuthoritativeJobUntilTerminal({
+      fetchStatus: () => getReconstructionStatus(wf5JobId, { signal }),
+      intervalMs: 2000,
+      signal,
+      onProgress: (job) => {
+        lastWf5Job = job;
+        const pct = Math.max(45, Math.min(96, Math.round(45 + (job?.progress || 0.2) * 51)));
+        onPatchWf5({ progress: pct, current_phase: job?.current_phase, job });
+      },
+    });
+
+    if (mvOutcome.state === 'DISCONNECTED') {
+      const disconnErr = new Error(mvOutcome.error || 'Backend disconnected during WF5 Multi-View reconstruction');
+      disconnErr.is_connectivity_error = true;
+      throw disconnErr;
+    }
+    if (mvOutcome.state === 'CANCELLED' || mvOutcome.state === 'INTERRUPTED' || mvOutcome.state === 'CLIENT_ABORTED') {
+      return { outcomeState: mvOutcome.state, error: mvOutcome.error };
+    }
+    if (mvOutcome.state !== 'COMPLETED') {
+      throw new Error(mvOutcome.error || 'Workflow 5 multi-view 3D reconstruction failed');
+    }
+
+    const st = mvOutcome.statusResponse;
+    const totalElapsed = parseFloat(((Date.now() - t0) / 1000).toFixed(1));
+    const modelUrl = st.model_url || st.job?.result?.model_url || st.job?.model_url;
+    const meshStats = st.mesh_stats || st.job?.result?.mesh_stats || st.job?.result?.mesh_telemetry;
+    const telemetry = st.telemetry || st.job?.result?.telemetry || null;
+    const qaWarnings = st.qa_warnings || st.result?.qa_warnings || st.job?.result?.qa_warnings || [];
+    const cleanupPreview = st.cleanup_preview || st.result?.cleanup_preview || st.job?.result?.cleanup_preview || null;
+    const cleanupComparisons = st.cleanup_comparisons || st.result?.cleanup_comparisons || st.job?.result?.cleanup_comparisons || [];
+    const viewLineage = st.view_lineage || st.input_lineage?.view_lineage || st.job?.result?.input_lineage?.view_lineage || [];
+
+    if (!isStaleProductOperation(targetId, opEpoch)) {
+      updateProductById(targetId, {
+        wf5ModelUrl: modelUrl,
+        wf5MeshStats: meshStats,
+        wf5SnapshotViews: uploadedSnapshots,
+      });
+    }
+
+    return {
+      outcomeState: 'COMPLETED',
+      totalElapsed,
+      baseModelUrl,
+      snapshotViews: uploadedSnapshots,
+      passedReferences: uploadedSnapshots,
+      modelUrl,
+      meshStats,
+      telemetry,
+      qaWarnings,
+      cleanupPreview,
+      cleanupComparisons,
+      viewLineage,
+      jobId: wf5JobId,
+      job: st.job || lastWf5Job,
+      engineUsed: st.reconstruction_engine || st.job?.result?.reconstruction_engine || 'Multi-View Pixal3D (3D Snapshots)',
+    };
+  }, [isStaleProductOperation, updateProductById]);
+
   const runAutomatedFourWorkflows = useCallback(async (productPayload) => {
-    const payload = productPayload || activeProductRef.current;
-    const targetId = payload.id || activeIdRef.current;
-    const seedImage = extractProductSeedImage(payload);
+    const rawPayload = productPayload || activeProductRef.current;
+    const targetId = rawPayload.id || activeIdRef.current;
+    const seedImage = extractProductSeedImage(rawPayload);
+    const payload = {
+      ...rawPayload,
+      thumbnail: rawPayload.thumbnail || seedImage,
+      seed_image: rawPayload.seed_image || seedImage,
+      best_reference: null,
+      selected_reference: null,
+      selected_references: [],
+      approved_views: [],
+      scrapedImages: [],
+      verifiedImages: [],
+      rejectedImages: [],
+      uncertainImages: [],
+      allow_single_view_fallback: false,
+      allow_generated_views: false,
+    };
     const valCheck = validateWorkflowSubmissionPayload({ ...payload, seed_image: seedImage }, 'img23d_direct');
 
     if (!seedImage || !valCheck.ok) {
@@ -1619,7 +2037,7 @@ export const ProductProvider = ({ children }) => {
     const preHealth = await checkBackendHealth(5000);
     if (!preHealth.reachable) {
       const msg = preHealth.error || 'Backend unreachable';
-      setAutomatedRunState((prev) => ({
+      updateAutomatedRunForProduct(targetId, (prev) => ({
         ...prev,
         isRunning: false,
         currentStep: 0,
@@ -1633,13 +2051,26 @@ export const ProductProvider = ({ children }) => {
 
     const opEpoch = productEpochRef.current.get(targetId) || 0;
     const signal = mountedAbortRef.current?.signal || null;
-    updateProductById(targetId, payload);
-    setCurrentStage(6);
+    updateProductById(targetId, { ...payload, pipelineMode: 'automated', currentStage: 6 });
+    if (activeIdRef.current === targetId) {
+      setPipelineModeState('automated');
+      setCurrentStageRaw(6);
+    }
 
     const startTime = Date.now();
     let localWorkflows = JSON.parse(JSON.stringify(defaultAutomatedRunState.workflows));
     let connectivityLost = false;
     let connectivityErrMsg = null;
+
+    const compactWorkflowsForProduct = (wfMap) => {
+      const compact = {};
+      for (const k of ['wf1', 'wf2', 'wf3', 'wf4', 'wf5']) {
+        if (!wfMap?.[k]) continue;
+        const { scrapedImages: _omitScraped, ...restWf } = wfMap[k];
+        compact[k] = restWf;
+      }
+      return compact;
+    };
 
     const recordStepStatus = (wfKey, patch) => {
       if (isStaleProductOperation(targetId, opEpoch)) return;
@@ -1647,13 +2078,18 @@ export const ProductProvider = ({ children }) => {
         ...localWorkflows,
         [wfKey]: { ...localWorkflows[wfKey], ...patch },
       };
-      setAutomatedRunState((prev) => ({
+      updateAutomatedRunForProduct(targetId, (prev) => ({
         ...prev,
         workflows: {
           ...prev.workflows,
           [wfKey]: { ...prev.workflows[wfKey], ...patch },
         },
       }));
+      if (patch?.status && patch.status !== 'RUNNING') {
+        updateProductById(targetId, {
+          automatedResults: compactWorkflowsForProduct(localWorkflows),
+        });
+      }
     };
 
     const verifyConnectivityOnError = async (err) => {
@@ -1668,14 +2104,14 @@ export const ProductProvider = ({ children }) => {
     };
 
     const abortRemainingNotStarted = (reasonText) => {
-      for (const rk of ['wf1', 'wf2', 'wf3', 'wf4']) {
+      for (const rk of ['wf1', 'wf2', 'wf3', 'wf4', 'wf5']) {
         if (localWorkflows[rk]?.status === 'IDLE') {
           recordStepStatus(rk, { status: 'NOT_STARTED', progress: 0, error: reasonText });
         }
       }
     };
 
-    setAutomatedRunState({
+    updateAutomatedRunForProduct(targetId, {
       ...defaultAutomatedRunState,
       isRunning: true,
       currentStep: 1,
@@ -1697,13 +2133,30 @@ export const ProductProvider = ({ children }) => {
     // WORKFLOW 1: Direct Image -> Zero123++ (No Scraping)
     try {
       const t0 = Date.now();
+      const wf1Passed = seedImage ? [{ url: seedImage, title: `${payload.name || 'Product'} (Direct Seed)` }] : [];
+      let wf1Job = null;
+      recordStepStatus('wf1', { passedReferences: wf1Passed });
       const res = await synthesizeNovelViews({
         product_id: targetId,
         image_url: seedImage,
         seed: payload.seed ?? ZERO123_DEFAULT_SEED,
         profile_id: payload.zero123_profile_id || ZERO123_DEFAULT_PROFILE,
         prompt: payload.prompt || payload.name || '',
-      }, { signal });
+      }, {
+        signal,
+        onJobSubmitted: (jobObj) => {
+          wf1Job = jobObj;
+          recordStepStatus('wf1', { jobId: jobObj?.job_id, job: jobObj });
+        },
+        onProgress: (jobObj) => {
+          wf1Job = jobObj;
+          recordStepStatus('wf1', {
+            progress: Math.max(15, Math.min(95, Math.round((jobObj?.progress || 0.2) * 100))),
+            current_phase: jobObj?.current_phase,
+            job: jobObj,
+          });
+        },
+      });
 
       const elapsed = parseFloat(((Date.now() - t0) / 1000).toFixed(1));
       if (res && res.success && Array.isArray(res.views) && res.views.length > 0) {
@@ -1712,11 +2165,14 @@ export const ProductProvider = ({ children }) => {
           progress: 100,
           durationSec: elapsed,
           views: res.views,
+          cleanupPreview: res.cleanup_preview || null,
+          passedReferences: wf1Passed,
+          job: wf1Job ? { ...wf1Job, status: 'COMPLETED', progress: 1.0, execution_elapsed_sec: elapsed } : null,
           seed: res.seed,
           profile_id: res.profile_id,
           error: null,
         });
-        updateProductById(targetId, { generatedViews: res.views });
+        updateProductById(targetId, { generatedViews: res.views, generatedViewsCleanupPreview: res.cleanup_preview || null });
         addNotification(`Workflow 1 (Zero123++ 6-Views) completed in ${elapsed}s!`, 'success');
       } else {
         throw new Error(res?.error || 'View synthesis failed');
@@ -1734,7 +2190,7 @@ export const ProductProvider = ({ children }) => {
 
     // WORKFLOW 2: Image -> Image With Scraping (Research -> Eligible Anchor -> Zero123++)
     if (!connectivityLost && !signal?.aborted) {
-      setAutomatedRunState((prev) => ({ ...prev, currentStep: 2 }));
+      updateAutomatedRunForProduct(targetId, (prev) => ({ ...prev, currentStep: 2 }));
       recordStepStatus('wf2', { status: 'RUNNING', progress: 10, error: null, pauseReason: null });
 
       try {
@@ -1759,7 +2215,11 @@ export const ProductProvider = ({ children }) => {
             authenticCount: wf2Out.authenticCount,
             candidateCount: wf2Out.candidateCount,
             anchorCandidate: wf2Out.anchorCandidate,
+            passedReferences: wf2Out.passedReferences || (wf2Out.anchorCandidate ? [wf2Out.anchorCandidate] : []),
+            researchJobId: wf2Out.researchJobId,
+            generationJob: wf2Out.generationJob,
             views: wf2Out.views,
+            cleanupPreview: wf2Out.cleanupPreview || null,
             generationJobId: wf2Out.generationJobId,
             qualitySummary: wf2Out.qualitySummary,
             error: null,
@@ -1800,7 +2260,7 @@ export const ProductProvider = ({ children }) => {
 
     // WORKFLOW 3: Direct Single-View Pixal3D (No Scraping)
     if (!connectivityLost && !signal?.aborted) {
-      setAutomatedRunState((prev) => ({ ...prev, currentStep: 3 }));
+      updateAutomatedRunForProduct(targetId, (prev) => ({ ...prev, currentStep: 3 }));
       recordStepStatus('wf3', { status: 'RUNNING', progress: 15, error: null });
 
       try {
@@ -1818,13 +2278,17 @@ export const ProductProvider = ({ children }) => {
         });
 
         const wf3JobId = queueRes?.job_id || wf3TargetId;
+        const wf3Passed = seedImage ? [{ url: seedImage, title: `${payload.name || 'Product'} (Direct Seed)` }] : [];
+        let lastWf3Job = queueRes?.job || null;
+        recordStepStatus('wf3', { jobId: wf3JobId, job: lastWf3Job, passedReferences: wf3Passed });
         const wf3Outcome = await pollAuthoritativeJobUntilTerminal({
           fetchStatus: () => getReconstructionStatus(wf3JobId, { signal }),
           intervalMs: 2000,
           signal,
           onProgress: (job) => {
+            lastWf3Job = job;
             const pct = Math.round((job.progress || 0.2) * 100);
-            recordStepStatus('wf3', { progress: Math.max(pct, 20), current_phase: job.current_phase });
+            recordStepStatus('wf3', { progress: Math.max(pct, 20), current_phase: job.current_phase, job });
           },
         });
 
@@ -1833,15 +2297,19 @@ export const ProductProvider = ({ children }) => {
           const elapsed = st.generation_time_sec || parseFloat(((Date.now() - t0) / 1000).toFixed(1));
           const modelUrl = st.model_url || st.job?.result?.model_url || st.job?.model_url;
           const meshStats = st.mesh_stats || st.job?.result?.mesh_stats || st.job?.result?.mesh_telemetry;
+          const cleanupPreview = st.cleanup_preview || st.result?.cleanup_preview || st.job?.result?.cleanup_preview || null;
           recordStepStatus('wf3', {
             status: 'COMPLETED',
             progress: 100,
             durationSec: elapsed,
             modelUrl,
             meshStats,
+            cleanupPreview,
+            passedReferences: wf3Passed,
+            job: st.job || lastWf3Job,
             error: null,
           });
-          updateProductById(targetId, { directModelUrl: modelUrl, directMeshStats: meshStats });
+          updateProductById(targetId, { directModelUrl: modelUrl, directMeshStats: meshStats, directCleanupPreview: cleanupPreview });
           addNotification(`Workflow 3 (Single-View Pixal3D) completed in ${elapsed}s!`, 'success');
         } else if (wf3Outcome.state === 'DISCONNECTED') {
           const disconnErr = new Error(wf3Outcome.error || 'Backend disconnected during WF3 reconstruction');
@@ -1867,20 +2335,23 @@ export const ProductProvider = ({ children }) => {
 
     // WORKFLOW 4: Multi-View Pixal3D (Never silently downgrades)
     if (!connectivityLost && !signal?.aborted) {
-      setAutomatedRunState((prev) => ({ ...prev, currentStep: 4 }));
+      updateAutomatedRunForProduct(targetId, (prev) => ({ ...prev, currentStep: 4 }));
       recordStepStatus('wf4', { status: 'RUNNING', progress: 15, error_code: null, error: null });
 
       try {
         const t0 = Date.now();
         const wf4TargetId = targetId;
-        const latestProd = productsRef.current.find((p) => p.id === targetId) || payload;
+        const latestProd = {
+          ...(productsRef.current.find((p) => p.id === targetId) || {}),
+          ...payload,
+        };
         const mvPlan = buildWorkflow4QueuePayload({
           payload: latestProd,
           targetId: wf4TargetId,
           wf2Verified: wf2VerifiedPool,
           seedImage,
-          allowSingleViewFallback: Boolean(payload.allow_single_view_fallback),
-          allowGeneratedViews: Boolean(payload.allow_generated_views),
+          allowSingleViewFallback: false,
+          allowGeneratedViews: Boolean(latestProd.allow_generated_views),
         });
 
         if (!mvPlan.ok) {
@@ -1895,14 +2366,25 @@ export const ProductProvider = ({ children }) => {
         } else {
           const queueRes = await queueReconstruction(mvPlan.payload);
           const wf4JobId = queueRes?.job_id || wf4TargetId;
+          const wf4Passed = Array.isArray(mvPlan.payload?.approved_views) && mvPlan.payload.approved_views.length > 0
+            ? mvPlan.payload.approved_views
+            : (seedImage ? [{ url: seedImage, title: payload.name || 'Primary Seed' }] : []);
+          let lastWf4Job = queueRes?.job || null;
+          recordStepStatus('wf4', {
+            jobId: wf4JobId,
+            researchJobId: localWorkflows.wf2?.researchJobId || null,
+            job: lastWf4Job,
+            passedReferences: wf4Passed,
+          });
 
           const wf4Outcome = await pollAuthoritativeJobUntilTerminal({
             fetchStatus: () => getReconstructionStatus(wf4JobId, { signal }),
             intervalMs: 2000,
             signal,
             onProgress: (job) => {
+              lastWf4Job = job;
               const pct = Math.round((job.progress || 0.2) * 100);
-              recordStepStatus('wf4', { progress: Math.max(pct, 10), current_phase: job.current_phase });
+              recordStepStatus('wf4', { progress: Math.max(pct, 10), current_phase: job.current_phase, job });
             },
           });
 
@@ -1913,6 +2395,9 @@ export const ProductProvider = ({ children }) => {
             const meshStats = st.mesh_stats || st.job?.result?.mesh_stats || st.job?.result?.mesh_telemetry;
             const telemetry = st.telemetry || st.job?.result?.telemetry || null;
             const qaWarnings = st.qa_warnings || st.result?.qa_warnings || st.job?.result?.qa_warnings || [];
+            const cleanupPreview = st.cleanup_preview || st.result?.cleanup_preview || st.job?.result?.cleanup_preview || null;
+            const cleanupComparisons = st.cleanup_comparisons || st.result?.cleanup_comparisons || st.job?.result?.cleanup_comparisons || [];
+            const viewLineage = st.view_lineage || st.input_lineage?.view_lineage || st.job?.result?.input_lineage?.view_lineage || [];
             recordStepStatus('wf4', {
               status: 'COMPLETED',
               progress: 100,
@@ -1921,6 +2406,12 @@ export const ProductProvider = ({ children }) => {
               meshStats,
               telemetry,
               qaWarnings,
+              cleanupPreview,
+              cleanupComparisons,
+              viewLineage,
+              passedReferences: wf4Passed,
+              researchJobId: localWorkflows.wf2?.researchJobId || null,
+              job: st.job || lastWf4Job,
               engineUsed: st.reconstruction_engine || st.job?.result?.reconstruction_engine || (mvPlan.is_multiview ? 'Multi-View Pixal3D' : 'Pixal3D'),
               error: null,
             });
@@ -1949,13 +2440,69 @@ export const ProductProvider = ({ children }) => {
       }
     }
 
+    // WORKFLOW 5: 3D -> 4 Canonical Snapshots -> Multi-View Pixal3D (No Scraping)
+    if (!connectivityLost && !signal?.aborted) {
+      updateAutomatedRunForProduct(targetId, (prev) => ({ ...prev, currentStep: 5 }));
+      recordStepStatus('wf5', { status: 'RUNNING', progress: 10, error_code: null, error: null });
+
+      try {
+        const wf5Out = await executeAutomatedWf5Step({
+          payload,
+          targetId,
+          seedImage,
+          baseModelUrl: localWorkflows.wf3?.modelUrl || payload.directModelUrl || null,
+          opEpoch,
+          signal,
+          onPatchWf5: (patch) => recordStepStatus('wf5', patch),
+        });
+        if (wf5Out.outcomeState === 'COMPLETED') {
+          recordStepStatus('wf5', {
+            status: 'COMPLETED',
+            progress: 100,
+            durationSec: wf5Out.totalElapsed,
+            baseModelUrl: wf5Out.baseModelUrl,
+            snapshotViews: wf5Out.snapshotViews,
+            passedReferences: wf5Out.passedReferences,
+            modelUrl: wf5Out.modelUrl,
+            meshStats: wf5Out.meshStats,
+            telemetry: wf5Out.telemetry,
+            qaWarnings: wf5Out.qaWarnings,
+            cleanupPreview: wf5Out.cleanupPreview,
+            cleanupComparisons: wf5Out.cleanupComparisons,
+            viewLineage: wf5Out.viewLineage,
+            jobId: wf5Out.jobId,
+            job: wf5Out.job,
+            engineUsed: wf5Out.engineUsed,
+            error: null,
+          });
+          addNotification(`Workflow 5 (3D Snapshots → Multi-View) completed in ${wf5Out.totalElapsed}s!`, 'success');
+        } else {
+          recordStepStatus('wf5', {
+            status: wf5Out.outcomeState === 'CLIENT_ABORTED' ? 'CANCELLED' : wf5Out.outcomeState,
+            progress: 0,
+            error: wf5Out.error,
+          });
+          addNotification(`Workflow 5 ${wf5Out.outcomeState}: ${wf5Out.error}`, 'warning');
+        }
+      } catch (err) {
+        const conn = await verifyConnectivityOnError(err);
+        const errMsg = conn.lost ? `Backend unreachable: ${conn.msg}` : err.message;
+        recordStepStatus('wf5', { status: 'FAILED', progress: 0, error_code: err.error_code || null, error: errMsg });
+        addNotification(`Workflow 5: ${errMsg}`, 'error');
+        if (conn.lost) {
+          connectivityLost = true;
+          connectivityErrMsg = conn.msg;
+        }
+      }
+    }
+
     if (connectivityLost) {
       abortRemainingNotStarted(`Not started: backend unreachable (${connectivityErrMsg || 'connection lost'})`);
     }
 
     const totalElapsed = parseFloat(((Date.now() - startTime) / 1000).toFixed(1));
     if (!isStaleProductOperation(targetId, opEpoch)) {
-      setAutomatedRunState((prev) => ({
+      updateAutomatedRunForProduct(targetId, (prev) => ({
         ...prev,
         isRunning: false,
         currentStep: 0,
@@ -1963,6 +2510,14 @@ export const ProductProvider = ({ children }) => {
         backendUnreachable: connectivityLost,
         backendError: connectivityErrMsg,
       }));
+      updateProductById(targetId, {
+        automatedResults: compactWorkflowsForProduct(localWorkflows),
+        automatedRunMeta: {
+          totalDurationSec: totalElapsed,
+          startedAt: startTime,
+          completedAt: Date.now(),
+        },
+      });
 
       const outcomeSummary = summarizeAutomatedRunOutcomes(localWorkflows, totalElapsed, {
         backendUnreachable: connectivityLost,
@@ -1975,8 +2530,10 @@ export const ProductProvider = ({ children }) => {
     addNotification,
     applyReconstructionCompletion,
     executeAutomatedWf2Step,
+    executeAutomatedWf5Step,
     extractProductSeedImage,
     isStaleProductOperation,
+    updateAutomatedRunForProduct,
     updateProductById,
   ]);
 
@@ -1989,7 +2546,7 @@ export const ProductProvider = ({ children }) => {
       wfKey === 'wf2' ? 'img2img_scraped' : 'img23d_direct'
     );
 
-    if ((wfKey === 'wf1' || wfKey === 'wf3' || (!seedImage && wfKey === 'wf4')) && !seedImage) {
+    if ((wfKey === 'wf1' || wfKey === 'wf3' || wfKey === 'wf5' || (!seedImage && wfKey === 'wf4')) && !seedImage) {
       addNotification(valCheck.error || 'Please provide a reference image first.', 'error');
       return;
     }
@@ -1997,7 +2554,7 @@ export const ProductProvider = ({ children }) => {
     const preHealth = await checkBackendHealth(5000);
     if (!preHealth.reachable) {
       const msg = preHealth.error || 'Backend unreachable';
-      setAutomatedRunState((prev) => ({
+      updateAutomatedRunForProduct(targetId, (prev) => ({
         ...prev,
         activeProductId: targetId,
         backendUnreachable: true,
@@ -2013,22 +2570,40 @@ export const ProductProvider = ({ children }) => {
 
     const opEpoch = productEpochRef.current.get(targetId) || 0;
     const signal = mountedAbortRef.current?.signal || null;
-    updateProductById(targetId, payload);
-    setCurrentStage(6);
+    updateProductById(targetId, { ...payload, pipelineMode: 'automated', currentStage: 6 });
+    if (activeIdRef.current === targetId) {
+      setPipelineModeState('automated');
+      setCurrentStageRaw(6);
+    }
 
     const patchWf = (patch) => {
       if (isStaleProductOperation(targetId, opEpoch)) return;
-      setAutomatedRunState((prev) => ({
-        ...prev,
-        workflows: {
+      updateAutomatedRunForProduct(targetId, (prev) => {
+        const nextWorkflows = {
           ...prev.workflows,
           [wfKey]: { ...prev.workflows[wfKey], ...patch },
-        },
-      }));
+        };
+        if (patch?.status && patch.status !== 'RUNNING') {
+          const compact = {};
+          for (const k of ['wf1', 'wf2', 'wf3', 'wf4', 'wf5']) {
+            if (!nextWorkflows[k]) continue;
+            const { scrapedImages: _omit, ...rest } = nextWorkflows[k];
+            compact[k] = rest;
+          }
+          updateProductById(targetId, { automatedResults: compact });
+        }
+        return {
+          ...prev,
+          workflows: nextWorkflows,
+        };
+      });
     };
 
-    setAutomatedRunState((prev) => ({
+    const wfStepNum = ({ wf1: 1, wf2: 2, wf3: 3, wf4: 4, wf5: 5 })[wfKey] || 1;
+    updateAutomatedRunForProduct(targetId, (prev) => ({
       ...prev,
+      isRunning: true,
+      currentStep: wfStepNum,
       activeProductId: targetId,
       backendUnreachable: false,
       backendError: null,
@@ -2038,21 +2613,58 @@ export const ProductProvider = ({ children }) => {
       },
     }));
 
+    const finishSingleWfRun = () => {
+      if (isStaleProductOperation(targetId, opEpoch)) return;
+      updateAutomatedRunForProduct(targetId, (prev) => ({
+        ...prev,
+        isRunning: false,
+        currentStep: 0,
+      }));
+    };
+
     const t0 = Date.now();
-    if (wfKey === 'wf1') {
+    try {
+      if (wfKey === 'wf1') {
       try {
         addNotification('Synthesizing 6 canonical viewpoints via Zero123++...', 'info');
+        const wf1Passed = seedImage ? [{ url: seedImage, title: `${payload.name || 'Product'} (Direct Seed)` }] : [];
+        let wf1Job = null;
+        patchWf({ passedReferences: wf1Passed });
         const res = await synthesizeNovelViews({
           product_id: targetId,
           image_url: seedImage,
           seed: payload.seed ?? ZERO123_DEFAULT_SEED,
           profile_id: payload.zero123_profile_id || ZERO123_DEFAULT_PROFILE,
           prompt: payload.prompt || payload.name || '',
-        }, { signal });
+        }, {
+          signal,
+          onJobSubmitted: (jobObj) => {
+            wf1Job = jobObj;
+            patchWf({ jobId: jobObj?.job_id, job: jobObj });
+          },
+          onProgress: (jobObj) => {
+            wf1Job = jobObj;
+            patchWf({
+              progress: Math.max(15, Math.min(95, Math.round((jobObj?.progress || 0.2) * 100))),
+              current_phase: jobObj?.current_phase,
+              job: jobObj,
+            });
+          },
+        });
         const elapsed = parseFloat(((Date.now() - t0) / 1000).toFixed(1));
         if (res && res.success && Array.isArray(res.views) && res.views.length > 0) {
-          patchWf({ status: 'COMPLETED', progress: 100, durationSec: elapsed, views: res.views, seed: res.seed, profile_id: res.profile_id });
-          updateProductById(targetId, { generatedViews: res.views });
+          patchWf({
+            status: 'COMPLETED',
+            progress: 100,
+            durationSec: elapsed,
+            views: res.views,
+            cleanupPreview: res.cleanup_preview || null,
+            passedReferences: wf1Passed,
+            job: wf1Job ? { ...wf1Job, status: 'COMPLETED', progress: 1.0, execution_elapsed_sec: elapsed } : null,
+            seed: res.seed,
+            profile_id: res.profile_id,
+          });
+          updateProductById(targetId, { generatedViews: res.views, generatedViewsCleanupPreview: res.cleanup_preview || null });
           addNotification(`Workflow 1 finished in ${elapsed}s!`, 'success');
         } else {
           throw new Error(res?.error || 'Zero123++ view synthesis failed');
@@ -2083,7 +2695,11 @@ export const ProductProvider = ({ children }) => {
             authenticCount: wf2Out.authenticCount,
             candidateCount: wf2Out.candidateCount,
             anchorCandidate: wf2Out.anchorCandidate,
+            passedReferences: wf2Out.passedReferences || (wf2Out.anchorCandidate ? [wf2Out.anchorCandidate] : []),
+            researchJobId: wf2Out.researchJobId,
+            generationJob: wf2Out.generationJob,
             views: wf2Out.views,
+            cleanupPreview: wf2Out.cleanupPreview || null,
             generationJobId: wf2Out.generationJobId,
             qualitySummary: wf2Out.qualitySummary,
             error: null,
@@ -2129,13 +2745,17 @@ export const ProductProvider = ({ children }) => {
           approved_views: [],
         });
         const wf3JobId = queueRes?.job_id || wf3TargetId;
+        const wf3Passed = seedImage ? [{ url: seedImage, title: `${payload.name || 'Product'} (Direct Seed)` }] : [];
+        let lastWf3Job = queueRes?.job || null;
+        patchWf({ jobId: wf3JobId, job: lastWf3Job, passedReferences: wf3Passed });
         const wf3SingleOutcome = await pollAuthoritativeJobUntilTerminal({
           fetchStatus: () => getReconstructionStatus(wf3JobId, { signal }),
           intervalMs: 2000,
           signal,
           onProgress: (job) => {
+            lastWf3Job = job;
             const pct = Math.round((job.progress || 0.2) * 100);
-            patchWf({ progress: Math.max(pct, 20), current_phase: job.current_phase });
+            patchWf({ progress: Math.max(pct, 20), current_phase: job.current_phase, job });
           },
         });
         if (wf3SingleOutcome.state === 'COMPLETED') {
@@ -2143,8 +2763,9 @@ export const ProductProvider = ({ children }) => {
           const elapsed = st.generation_time_sec || parseFloat(((Date.now() - t0) / 1000).toFixed(1));
           const modelUrl = st.model_url || st.job?.result?.model_url || st.job?.model_url;
           const meshStats = st.mesh_stats || st.job?.result?.mesh_stats || st.job?.result?.mesh_telemetry;
-          patchWf({ status: 'COMPLETED', progress: 100, durationSec: elapsed, modelUrl, meshStats });
-          updateProductById(targetId, { directModelUrl: modelUrl, directMeshStats: meshStats });
+          const cleanupPreview = st.cleanup_preview || st.result?.cleanup_preview || st.job?.result?.cleanup_preview || null;
+          patchWf({ status: 'COMPLETED', progress: 100, durationSec: elapsed, modelUrl, meshStats, cleanupPreview, passedReferences: wf3Passed, job: st.job || lastWf3Job });
+          updateProductById(targetId, { directModelUrl: modelUrl, directMeshStats: meshStats, directCleanupPreview: cleanupPreview });
           addNotification(`Workflow 3 finished in ${elapsed}s!`, 'success');
         } else if (wf3SingleOutcome.state === 'CANCELLED' || wf3SingleOutcome.state === 'INTERRUPTED' || wf3SingleOutcome.state === 'DISCONNECTED') {
           patchWf({ status: wf3SingleOutcome.state, progress: 0, error: wf3SingleOutcome.error });
@@ -2158,14 +2779,17 @@ export const ProductProvider = ({ children }) => {
       }
     } else if (wfKey === 'wf4') {
       try {
-        const latestProd = productsRef.current.find((p) => p.id === targetId) || payload;
+        const latestProd = {
+          ...(productsRef.current.find((p) => p.id === targetId) || {}),
+          ...payload,
+        };
         const mvPlan = buildWorkflow4QueuePayload({
           payload: latestProd,
           targetId,
           wf2Verified: null,
           seedImage,
-          allowSingleViewFallback: Boolean(payload.allow_single_view_fallback),
-          allowGeneratedViews: Boolean(payload.allow_generated_views),
+          allowSingleViewFallback: Boolean(latestProd.allow_single_view_fallback),
+          allowGeneratedViews: Boolean(latestProd.allow_generated_views),
         });
 
         if (!mvPlan.ok) {
@@ -2189,13 +2813,19 @@ export const ProductProvider = ({ children }) => {
 
         const queueRes = await queueReconstruction(mvPlan.payload);
         const wf4JobId = queueRes?.job_id || targetId;
+        const wf4Passed = Array.isArray(mvPlan.payload?.approved_views) && mvPlan.payload.approved_views.length > 0
+          ? mvPlan.payload.approved_views
+          : (seedImage ? [{ url: seedImage, title: payload.name || 'Primary Seed' }] : []);
+        let lastWf4Job = queueRes?.job || null;
+        patchWf({ jobId: wf4JobId, job: lastWf4Job, passedReferences: wf4Passed });
         const wf4SingleOutcome = await pollAuthoritativeJobUntilTerminal({
           fetchStatus: () => getReconstructionStatus(wf4JobId, { signal }),
           intervalMs: 2000,
           signal,
           onProgress: (job) => {
+            lastWf4Job = job;
             const pct = Math.round((job.progress || 0.2) * 100);
-            patchWf({ progress: Math.max(pct, 10), current_phase: job.current_phase });
+            patchWf({ progress: Math.max(pct, 10), current_phase: job.current_phase, job });
           },
         });
         if (wf4SingleOutcome.state === 'COMPLETED') {
@@ -2205,6 +2835,9 @@ export const ProductProvider = ({ children }) => {
           const meshStats = st.mesh_stats || st.job?.result?.mesh_stats || st.job?.result?.mesh_telemetry;
           const telemetry = st.telemetry || st.job?.result?.telemetry || null;
           const qaWarnings = st.qa_warnings || st.result?.qa_warnings || st.job?.result?.qa_warnings || [];
+          const cleanupPreview = st.cleanup_preview || st.result?.cleanup_preview || st.job?.result?.cleanup_preview || null;
+          const cleanupComparisons = st.cleanup_comparisons || st.result?.cleanup_comparisons || st.job?.result?.cleanup_comparisons || [];
+          const viewLineage = st.view_lineage || st.input_lineage?.view_lineage || st.job?.result?.input_lineage?.view_lineage || [];
           patchWf({
             status: 'COMPLETED',
             progress: 100,
@@ -2213,6 +2846,11 @@ export const ProductProvider = ({ children }) => {
             meshStats,
             telemetry,
             qaWarnings,
+            cleanupPreview,
+            cleanupComparisons,
+            viewLineage,
+            passedReferences: wf4Passed,
+            job: st.job || lastWf4Job,
             engineUsed: st.reconstruction_engine || st.job?.result?.reconstruction_engine || (mvPlan.is_multiview ? 'Multi-View Pixal3D' : 'Pixal3D'),
           });
           await applyReconstructionCompletion(targetId, st, seedImage, opEpoch);
@@ -2227,13 +2865,79 @@ export const ProductProvider = ({ children }) => {
         patchWf({ status: 'FAILED', progress: 0, error_code: err.error_code || null, error: err.message });
         addNotification(`Workflow 4 failed: ${err.message}`, 'error');
       }
+    } else if (wfKey === 'wf5') {
+      try {
+        const latestProd = productsRef.current.find((p) => p.id === targetId) || payload;
+        const baseModelUrl = latestProd.directModelUrl || automatedRunsByProduct[targetId]?.workflows?.wf3?.modelUrl || null;
+        addNotification(
+          baseModelUrl
+            ? 'Workflow 5: Rendering 4 canonical 3D snapshots → Multi-View Pixal3D...'
+            : 'Workflow 5: Generating base 3D GLB → 4 Snapshots → Multi-View Pixal3D...',
+          'info'
+        );
+        const wf5Out = await executeAutomatedWf5Step({
+          payload: latestProd,
+          targetId,
+          seedImage,
+          baseModelUrl,
+          opEpoch,
+          signal,
+          onPatchWf5: patchWf,
+          onWf3FallbackDone: ({ modelUrl, meshStats }) => {
+            updateAutomatedRunForProduct(targetId, (prev) => ({
+              ...prev,
+              workflows: {
+                ...prev.workflows,
+                wf3: { ...prev.workflows.wf3, status: 'COMPLETED', progress: 100, modelUrl, meshStats },
+              },
+            }));
+          },
+        });
+        if (wf5Out.outcomeState === 'COMPLETED') {
+          patchWf({
+            status: 'COMPLETED',
+            progress: 100,
+            durationSec: wf5Out.totalElapsed,
+            baseModelUrl: wf5Out.baseModelUrl,
+            snapshotViews: wf5Out.snapshotViews,
+            passedReferences: wf5Out.passedReferences,
+            modelUrl: wf5Out.modelUrl,
+            meshStats: wf5Out.meshStats,
+            telemetry: wf5Out.telemetry,
+            qaWarnings: wf5Out.qaWarnings,
+            cleanupPreview: wf5Out.cleanupPreview,
+            cleanupComparisons: wf5Out.cleanupComparisons,
+            viewLineage: wf5Out.viewLineage,
+            jobId: wf5Out.jobId,
+            job: wf5Out.job,
+            engineUsed: wf5Out.engineUsed,
+          });
+          addNotification(`Workflow 5 finished in ${wf5Out.totalElapsed}s!`, 'success');
+        } else {
+          patchWf({
+            status: wf5Out.outcomeState === 'CLIENT_ABORTED' ? 'CANCELLED' : wf5Out.outcomeState,
+            progress: 0,
+            error: wf5Out.error,
+          });
+          addNotification(`Workflow 5 ${wf5Out.outcomeState}: ${wf5Out.error}`, 'warning');
+        }
+      } catch (err) {
+        patchWf({ status: 'FAILED', progress: 0, error_code: err.error_code || null, error: err.message });
+        addNotification(`Workflow 5 failed: ${err.message}`, 'error');
+      }
+    }
+    } finally {
+      finishSingleWfRun();
     }
   }, [
     addNotification,
     applyReconstructionCompletion,
+    automatedRunsByProduct,
     executeAutomatedWf2Step,
+    executeAutomatedWf5Step,
     extractProductSeedImage,
     isStaleProductOperation,
+    updateAutomatedRunForProduct,
     updateProductById,
   ]);
 
@@ -2454,6 +3158,8 @@ export const ProductProvider = ({ children }) => {
     directReconstructWithoutScraping,
     workflowMode,
     setWorkflowMode,
+    pipelineMode,
+    setPipelineMode,
     switchResearchWorkflowMode,
     applyUserSelectionUpdate,
     resetSelectionToAi,
@@ -2477,6 +3183,7 @@ export const ProductProvider = ({ children }) => {
     activeProduct,
     activeProductId,
     currentStage,
+    setCurrentStage,
     darkMode,
     toggleDarkMode,
     isProcessing,
@@ -2497,6 +3204,8 @@ export const ProductProvider = ({ children }) => {
     cancelReconstructionAction,
     directReconstructWithoutScraping,
     workflowMode,
+    pipelineMode,
+    setPipelineMode,
     switchResearchWorkflowMode,
     applyUserSelectionUpdate,
     resetSelectionToAi,
