@@ -20,6 +20,8 @@ main{flex:1;overflow-y:auto;padding:20px}
 #empty h1{color:var(--text);margin:0 0 4px;font-size:26px}
 .msg{margin:0 0 18px;white-space:pre-wrap;overflow-wrap:anywhere}
 .user{width:fit-content;max-width:85%;margin-left:auto;background:var(--soft);padding:10px 16px;border-radius:18px}
+.cont-wrap{margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--mute)}
+.cont-btn{font-size:13px;padding:4px 12px;border-color:var(--accent);color:var(--accent)}
 footer{padding:12px 20px 18px}
 #box{border:1px solid var(--line);border-radius:18px;padding:10px;background:var(--soft)}
 #chip{font-size:14px;color:var(--accent);padding:0 6px 4px}
@@ -75,7 +77,7 @@ async function askModel(question, ifc, history, onToken) {
   }
   const reader = res.body.getReader();
   const dec = new TextDecoder();
-  let buf = '', full = '';
+  let buf = '', full = '', truncated = false;
   while (true) {
     const {value, done} = await reader.read();
     if (done) break;
@@ -88,13 +90,14 @@ async function askModel(question, ifc, history, onToken) {
       if (payload === '[DONE]') continue;
       const obj = JSON.parse(payload);
       if (obj.error) throw new Error(obj.error);
+      if (obj.truncated) truncated = true;
       if (obj.token) {
         full += obj.token;
         if (onToken) onToken(full);
       }
     }
   }
-  return full || 'No response from model.';
+  return {answer: full || 'No response from model.', truncated};
 }
 
 function add(role, text) {
@@ -107,16 +110,18 @@ function add(role, text) {
   return d;
 }
 
-async function send() {
-  const q = $('input').value.trim();
+async function send(preset) {
+  const q = (typeof preset === 'string' ? preset : $('input').value).trim();
   if (!q || $('send').disabled) return;
   const mine = session;
-  $('input').value = '';
-  $('input').style.height = 'auto';
+  if (typeof preset !== 'string') {
+    $('input').value = '';
+    $('input').style.height = 'auto';
+  }
   add('user', q);
   const reply = add('bot', 'Thinking…');
   $('send').disabled = true;
-  let answer;
+  let answer = '', truncated = false;
   let targetText = '', shownLen = 0, rafId = 0, streamDone = false;
   const tick = () => {
     if (mine !== session) return;
@@ -134,16 +139,34 @@ async function send() {
     }
   };
   try {
-    answer = await askModel(q, ifc, history, txt => {
+    const res = await askModel(q, ifc, history, txt => {
       if (mine !== session) return;
       targetText = txt;
       if (!rafId) rafId = requestAnimationFrame(tick);
     });
+    if (typeof res === 'string') { answer = res; }
+    else { answer = res.answer; truncated = !!res.truncated; }
     streamDone = true;
     targetText = answer;
     if (rafId) cancelAnimationFrame(rafId);
     if (mine === session) {
       reply.textContent = answer;
+      if (truncated) {
+        const wrap = document.createElement('div');
+        wrap.className = 'cont-wrap';
+        wrap.innerHTML = '<span>Response is big — hit Continue for the rest.</span>';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cont-btn';
+        btn.textContent = 'Continue response';
+        btn.onclick = () => {
+          btn.disabled = true;
+          wrap.remove();
+          send('Continue from where you stopped without repeating.');
+        };
+        wrap.appendChild(btn);
+        reply.appendChild(wrap);
+      }
       $('scroll').scrollTop = $('scroll').scrollHeight;
     }
   } catch (e) {
@@ -169,7 +192,7 @@ $('file').onchange = async () => {
   $('chip').textContent = 'Attached: ' + file.name;
   $('chip').hidden = false;
 };
-$('send').onclick = send;
+$('send').onclick = () => send();
 $('input').onkeydown = e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 };

@@ -37,7 +37,8 @@ def chat():
     data = files.get(body["id"])
     if not data:
         return jsonify(error="File not found. Start a new chat and attach it again."), 404
-    history = [{"role": m["role"], "content": m["content"][:300]} for m in body["history"][-2:]]
+    history = [{"role": m["role"], "content": m["content"][-600:] if m["role"] == "assistant" else m["content"][:400]}
+               for m in body["history"][-2:]]
     facts = relevant_facts(data, body["question"])
     messages = [{"role": "system", "content": SYSTEM}, *history,
                 {"role": "user", "content": f"FACTS:\n{facts}\n\nQUESTION: {body['question']}"}]
@@ -62,7 +63,8 @@ def chat():
             r.raise_for_status()
             j = r.json()
             ans = j["message"]["content"] if is_ollama else j["choices"][0]["message"]["content"]
-            return jsonify(answer=ans)
+            trunc = (j.get("done_reason") == "length") if is_ollama else (j["choices"][0].get("finish_reason") == "length")
+            return jsonify(answer=ans, truncated=trunc)
         except Exception as e:
             return jsonify(error=f"Model server problem: {e}"), 502
 
@@ -82,15 +84,20 @@ def chat():
                         if delta:
                             yield f"data: {json.dumps({'token': delta})}\n\n"
                         if j.get("done"):
+                            if j.get("done_reason") == "length":
+                                yield f"data: {json.dumps({'truncated': True})}\n\n"
                             break
                     elif raw.startswith("data: "):
                         chunk = raw[6:].strip()
                         if chunk == "[DONE]":
                             break
                         try:
-                            delta = json.loads(chunk)["choices"][0]["delta"].get("content")
+                            ch = json.loads(chunk)["choices"][0]
+                            delta = ch["delta"].get("content")
                             if delta:
                                 yield f"data: {json.dumps({'token': delta})}\n\n"
+                            if ch.get("finish_reason") == "length":
+                                yield f"data: {json.dumps({'truncated': True})}\n\n"
                         except Exception:
                             continue
         except Exception as e:
