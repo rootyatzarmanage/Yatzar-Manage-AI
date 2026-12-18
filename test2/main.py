@@ -60,8 +60,10 @@ os.makedirs("uploads", exist_ok=True)
 os.makedirs("uploads/models", exist_ok=True)
 os.makedirs("uploads/jobs", exist_ok=True)
 os.makedirs("model", exist_ok=True)
+os.makedirs("multiview", exist_ok=True)
 app.mount("/u", StaticFiles(directory="uploads"), name="uploads")
 app.mount("/model", StaticFiles(directory="model"), name="model")
+app.mount("/multiview", StaticFiles(directory="multiview"), name="multiview")
 proc = AutoImageProcessor.from_pretrained("facebook/dinov2-small")
 dino = AutoModel.from_pretrained("facebook/dinov2-small").eval()
 clip = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").eval()
@@ -951,6 +953,37 @@ def run_colmap_only(job_dir: str, images: list[Image.Image], output_glb: str, lo
         return False
 
 
+DIAG_CUTOUT_SLOTS = ("front", "three-quarter", "side", "back", "top", "three-quarter_mirrored", "side_mirrored")
+
+
+def _find_multiview_url(job_id: str) -> str | None:
+    """Find saved multiview PNG for job_id, supporting both <id>.png and multiview_*_<id>.png."""
+    exact = os.path.join("multiview", f"{job_id}.png")
+    if os.path.isfile(exact):
+        return f"/multiview/{job_id}.png"
+    matches = sorted(glob.glob(os.path.join("multiview", f"*_{job_id}.png")), key=os.path.getmtime, reverse=True)
+    if matches:
+        return f"/multiview/{os.path.basename(matches[0])}"
+    return None
+
+
+def _collect_diag_views(job_id: str) -> dict:
+    """Collect URLs for generated _diag sheets and canonical cutouts for a job."""
+    views_dir = os.path.join("uploads", "jobs", job_id, "views")
+    cutouts = [
+        {"label": s.replace("_", " "), "url": f"/u/jobs/{job_id}/views/{s}.png"}
+        for s in DIAG_CUTOUT_SLOTS
+        if os.path.isfile(os.path.join(views_dir, f"{s}.png"))
+    ]
+    return {
+        "contact_sheet_url": f"/u/jobs/{job_id}/views/contact_sheet.png" if os.path.isfile(os.path.join(views_dir, "contact_sheet.png")) else None,
+        "debug_sheet_url": f"/u/jobs/{job_id}/views/debug_sheet.png" if os.path.isfile(os.path.join(views_dir, "debug_sheet.png")) else None,
+        "report_url": f"/u/jobs/{job_id}/views/report.json" if os.path.isfile(os.path.join(views_dir, "report.json")) else None,
+        "multiview_url": _find_multiview_url(job_id),
+        "cutouts": cutouts,
+    }
+
+
 def run_diag_views(job_id: str, job_dir: str, image_paths: list[str], product: str, log_cb) -> dict | None:
     """Run _diag multi-angle view builder to segment, filter, and classify job images."""
     try:
@@ -1030,14 +1063,13 @@ async def execute_3d_job(job_id: str, urls: list[str], angles: list[str], prompt
         product_label = (prompt or "product").strip() or "product"
         diag_report = await asyncio.to_thread(run_diag_views, job_id, job_dir, image_paths, product_label, log)
         if diag_report is not None:
+            collected = _collect_diag_views(job_id)
             job["views"] = {
                 "verdict": diag_report.get("verdict"),
                 "chosen": diag_report.get("chosen"),
                 "missing": diag_report.get("missing"),
                 "hunyuan_ready": diag_report.get("hunyuan_ready"),
-                "contact_sheet_url": f"/u/jobs/{job_id}/views/contact_sheet.png",
-                "debug_sheet_url": f"/u/jobs/{job_id}/views/debug_sheet.png",
-                "report_url": f"/u/jobs/{job_id}/views/report.json",
+                **collected,
             }
         job["progress"] = 35
 
@@ -1147,6 +1179,18 @@ async def generate_3d(req: Generate3DRequest):
     return {"job_id": job_id, "status": "queued"}
 
 
+@app.post("/save-multiview")
+async def save_multiview(job_id: str = Form(...), image: UploadFile = File(...)):
+    """Save the captured model multiview sheet PNG into test2/multiview/."""
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", job_id) or uuid.uuid4().hex[:12]
+    os.makedirs("multiview", exist_ok=True)
+    out_path = os.path.join("multiview", f"{safe_id}.png")
+    data = await image.read()
+    with open(out_path, "wb") as f:
+        f.write(data)
+    return {"job_id": safe_id, "url": f"/multiview/{safe_id}.png", "size_bytes": len(data)}
+
+
 @app.get("/previous-outputs")
 async def list_previous_outputs():
     """List generated GLB models along with their source images and _diag view sheets."""
@@ -1182,10 +1226,7 @@ async def list_previous_outputs():
             img_paths = sorted(glob.glob(os.path.join(job_dir, "images", "*.png")))
             src_imgs = [f"/u/jobs/{jid}/images/{os.path.basename(p)}" for p in img_paths]
 
-        contact_url = None
-        if os.path.isfile(os.path.join(job_dir, "views", "contact_sheet.png")):
-            contact_url = f"/u/jobs/{jid}/views/contact_sheet.png"
-
+        collected = _collect_diag_views(jid)
         verdict = (meta.get("views") or {}).get("verdict")
         if not verdict and os.path.isfile(os.path.join(job_dir, "views", "report.json")):
             try:
@@ -1203,7 +1244,10 @@ async def list_previous_outputs():
             "prompt": meta.get("prompt") or jid,
             "pipeline": meta.get("pipeline") or "Saved GLB",
             "source_images": src_imgs,
-            "contact_sheet_url": contact_url,
+            "contact_sheet_url": collected["contact_sheet_url"],
+            "debug_sheet_url": collected["debug_sheet_url"],
+            "multiview_url": collected["multiview_url"],
+            "cutouts": collected["cutouts"],
             "verdict": verdict,
         })
 

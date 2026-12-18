@@ -47,17 +47,39 @@
         body.dark .studio-title-wrap h2,
         body.dark label,
         body.dark .card-details,
-        body.dark .grid-header h3 { color: #f8fafc; }
+        body.dark .grid-header h3 {
+            color: #f8fafc;
+        }
+
         body.dark input,
         body.dark .dropzone,
         body.dark .studio-card,
         body.dark .card,
-        body.dark .main-card { background: var(--card-bg); color: var(--text-main); }
-        body.dark input::placeholder { color: #64748b; }
-        body.dark .dropzone { background: #0b1220; }
-        body.dark .tab-btn { color: #94a3b8; }
-        body.dark .tab-btn.active { color: #93c5fd; }
-        body.dark .btn-studio-back { background: #1e293b; color: #e2e8f0; }
+        body.dark .main-card {
+            background: var(--card-bg);
+            color: var(--text-main);
+        }
+
+        body.dark input::placeholder {
+            color: #64748b;
+        }
+
+        body.dark .dropzone {
+            background: #0b1220;
+        }
+
+        body.dark .tab-btn {
+            color: #94a3b8;
+        }
+
+        body.dark .tab-btn.active {
+            color: #93c5fd;
+        }
+
+        body.dark .btn-studio-back {
+            background: #1e293b;
+            color: #e2e8f0;
+        }
 
         .theme-toggle {
             border: 1px solid var(--border-color);
@@ -69,7 +91,10 @@
             font-weight: 600;
             box-shadow: var(--shadow-sm);
         }
-        .theme-toggle:hover { border-color: var(--primary); }
+
+        .theme-toggle:hover {
+            border-color: var(--primary);
+        }
 
         * {
             box-sizing: border-box;
@@ -671,6 +696,20 @@
             margin-top: 2px;
         }
 
+        .btn-multiview {
+            background: #6366f1 !important;
+            box-shadow: 0 2px 6px rgba(99, 102, 241, 0.25) !important;
+        }
+
+        .btn-multiview:hover:not(:disabled) {
+            background: #4f46e5 !important;
+        }
+
+        .btn-multiview:disabled {
+            background: #cbd5e1 !important;
+            box-shadow: none !important;
+        }
+
         .btn-download {
             background: #10b981;
             color: #ffffff;
@@ -1124,6 +1163,303 @@
             gap: 8px;
             align-items: center;
         }
+
+        /* 4-Box Pipeline Modes (Dashboard & Studio Verticals) */
+        .pipeline-modes-card {
+            margin-top: 22px;
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 20px 24px;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .pipeline-modes-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 14px;
+            flex-wrap: wrap;
+        }
+
+        .pipeline-modes-head h3 {
+            margin: 0;
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .pipeline-modes-head span {
+            font-size: 12px;
+            color: var(--text-muted);
+        }
+
+        .modes-flex {
+            display: flex;
+            gap: 14px;
+            flex-wrap: wrap;
+        }
+
+        .mode-box {
+            flex: 1 1 200px;
+            background: var(--card-bg);
+            border: 1.5px solid var(--border-color);
+            border-radius: var(--radius-md);
+            padding: 14px 16px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            text-align: left;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .mode-box:hover {
+            border-color: var(--primary);
+            transform: translateY(-2px);
+            box-shadow: var(--shadow-sm);
+        }
+
+        .mode-box.active {
+            border-color: var(--primary);
+            background: rgba(37, 99, 235, 0.06);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+        }
+
+        .mode-box-tag {
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: var(--primary);
+        }
+
+        .mode-box-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--text-main);
+            line-height: 1.35;
+        }
+
+        .mode-box-desc {
+            font-size: 12px;
+            color: var(--text-muted);
+            line-height: 1.4;
+        }
+
+        .studio-verticals-bar {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-bottom: 18px;
+        }
+
+        .vertical-tab {
+            flex: 1 1 200px;
+            background: var(--card-bg);
+            border: 1.5px solid var(--border-color);
+            border-radius: var(--radius-md);
+            padding: 12px 14px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            text-align: left;
+        }
+
+        .vertical-tab:hover {
+            border-color: var(--primary);
+        }
+
+        .vertical-tab.active {
+            border-color: var(--primary);
+            background: rgba(37, 99, 235, 0.08);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+        }
+
+        .vertical-tab-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text-main);
+            line-height: 1.3;
+        }
+
+        .vertical-tab-sub {
+            font-size: 11px;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+
+        .vertical-tab-pill {
+            font-size: 11px;
+            font-weight: 700;
+            padding: 3px 8px;
+            border-radius: 999px;
+            background: rgba(148, 163, 184, 0.15);
+            color: var(--text-muted);
+            white-space: nowrap;
+        }
+
+        .vertical-tab.active .vertical-tab-pill {
+            background: rgba(37, 99, 235, 0.15);
+            color: var(--primary);
+        }
+
+        .studio-subpanel {
+            display: none;
+            width: 100%;
+            height: 100%;
+            min-height: 500px;
+            padding: 24px;
+            overflow-y: auto;
+            box-sizing: border-box;
+        }
+
+        .studio-subpanel.active {
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* Greyish shimmer skeleton for _diag loading */
+        .diag-shimmer-box {
+            position: relative;
+            width: 100%;
+            flex: 1;
+            min-height: 420px;
+            border-radius: var(--radius-md);
+            background: #2b3240;
+            border: 1px solid rgba(148, 163, 184, 0.2);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            color: #cbd5e1;
+        }
+
+        .diag-shimmer-box::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            transform: translateX(-100%);
+            background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.14) 50%, transparent 100%);
+            animation: shimmerSweep 1.6s infinite;
+        }
+
+        @keyframes shimmerSweep {
+            100% { transform: translateX(100%); }
+        }
+
+        .diag-result-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 14px;
+            flex-wrap: wrap;
+        }
+
+        .diag-sheet-img {
+            width: 100%;
+            max-height: 540px;
+            object-fit: contain;
+            border-radius: var(--radius-md);
+            border: 1px solid var(--border-color);
+            background: #f8fafc;
+        }
+
+        .cutouts-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+            gap: 14px;
+            margin-top: 16px;
+        }
+
+        .cutout-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-md);
+            padding: 10px;
+            text-align: center;
+        }
+
+        .cutout-card img {
+            width: 100%;
+            aspect-ratio: 1 / 1;
+            object-fit: contain;
+            border-radius: 6px;
+            background: repeating-conic-gradient(#e2e8f0 0% 25%, #f8fafc 0% 50%) 50% / 14px 14px;
+        }
+
+        .cutout-label {
+            margin-top: 8px;
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--text-main);
+            text-transform: capitalize;
+        }
+
+        /* Error 501 Not Implemented animation */
+        .err501-panel {
+            flex: 1;
+            min-height: 420px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            gap: 14px;
+            position: relative;
+            border-radius: var(--radius-md);
+            border: 1px dashed rgba(239, 68, 68, 0.35);
+            background: rgba(239, 68, 68, 0.04);
+            overflow: hidden;
+            padding: 28px;
+        }
+
+        .err501-code {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 46px;
+            font-weight: 800;
+            letter-spacing: 0.08em;
+            color: #ef4444;
+            position: relative;
+            animation: errPulse 2.2s ease-in-out infinite;
+        }
+
+        .err501-tag {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px;
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background: rgba(239, 68, 68, 0.14);
+            color: #f87171;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+
+        .err501-scan {
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, rgba(239, 68, 68, 0.55), transparent);
+            animation: errScan 2.8s linear infinite;
+        }
+
+        @keyframes errPulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.72; transform: scale(0.98); }
+        }
+
+        @keyframes errScan {
+            0% { top: 0%; }
+            100% { top: 100%; }
+        }
     </style>
 </head>
 
@@ -1136,8 +1472,10 @@
                 <p>Find multi-angle images for any product and generate interactive 3D models</p>
             </div>
             <div class="header-actions">
-                <button class="btn-history" id="btn-previous-outputs" type="button" onclick="openPreviousOutputsModal()">Previous Outputs</button>
-                <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Toggle dark mode">Dark mode</button>
+                <button class="btn-history" id="btn-previous-outputs" type="button"
+                    onclick="openPreviousOutputsModal()">Previous Outputs</button>
+                <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Toggle dark mode">Dark
+                    mode</button>
             </div>
         </div>
 
@@ -1222,6 +1560,35 @@
 
             <div id="grid"></div>
         </div>
+
+        <div class="pipeline-modes-card">
+            <div class="pipeline-modes-head">
+                <h3>Pipeline Workflows</h3>
+                <span>Choose a workflow mode (sets your default view in 3D Studio)</span>
+            </div>
+            <div class="modes-flex" id="dashboard-modes">
+                <button type="button" class="mode-box" data-mode="1" onclick="setPipelineMode(1)">
+                    <span class="mode-box-tag">01 • Scraping</span>
+                    <span class="mode-box-title">Image to Image with Scraping</span>
+                    <span class="mode-box-desc">Curates multi-angle cutouts &amp; contact sheet via _diag.py</span>
+                </button>
+                <button type="button" class="mode-box" data-mode="2" onclick="setPipelineMode(2)">
+                    <span class="mode-box-tag">02 • Cutouts</span>
+                    <span class="mode-box-title">Image to Image without Scraping</span>
+                    <span class="mode-box-desc">Inspect canonical multi-view cutouts after model generation</span>
+                </button>
+                <button type="button" class="mode-box" data-mode="3" onclick="setPipelineMode(3)">
+                    <span class="mode-box-tag">03 • Upcoming</span>
+                    <span class="mode-box-title">Image to Model without Scraping</span>
+                    <span class="mode-box-desc">Direct single-image 3D synthesis</span>
+                </button>
+                <button type="button" class="mode-box active" data-mode="4" onclick="setPipelineMode(4)">
+                    <span class="mode-box-tag">04 • Active 3D</span>
+                    <span class="mode-box-title">Image to Model with Scraping</span>
+                    <span class="mode-box-desc">Live 3D reconstruction progress &amp; interactive GLB viewer</span>
+                </button>
+            </div>
+        </div>
     </div>
 
     <!-- FLOATING SELECTION BAR -->
@@ -1258,6 +1625,17 @@
                 <input type="file" id="open-local-glb" accept=".glb,.gltf" hidden onchange="handleLocalGlbOpen(event)">
                 <button type="button" class="btn-history" onclick="$('open-local-glb').click()">Open .glb</button>
                 <button type="button" class="btn-history" onclick="openPreviousOutputsModal()">Previous Outputs</button>
+                <button type="button" class="btn-download btn-multiview" id="btn-multiview" disabled
+                    onclick="downloadMultiview()">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="3" width="7" height="7"></rect>
+                        <rect x="14" y="3" width="7" height="7"></rect>
+                        <rect x="3" y="14" width="7" height="7"></rect>
+                        <rect x="14" y="14" width="7" height="7"></rect>
+                    </svg>
+                    <span id="btn-multiview-label">Multiview image</span>
+                </button>
                 <button type="button" class="btn-download" id="btn-download-glb" disabled onclick="downloadGlb()">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                         stroke-linecap="round" stroke-linejoin="round">
@@ -1268,6 +1646,37 @@
                     Download .glb
                 </button>
             </div>
+        </div>
+
+        <div class="studio-verticals-bar" id="studio-verticals-bar">
+            <button type="button" class="vertical-tab" data-tab="1" onclick="setStudioTab(1)">
+                <div>
+                    <div class="vertical-tab-title">Image to Image with Scraping</div>
+                    <div class="vertical-tab-sub">_diag.py view sheet</div>
+                </div>
+                <span class="vertical-tab-pill" id="vtab-pill-1">Pending</span>
+            </button>
+            <button type="button" class="vertical-tab" data-tab="2" onclick="setStudioTab(2)">
+                <div>
+                    <div class="vertical-tab-title">Image to Image without Scraping</div>
+                    <div class="vertical-tab-sub">Captured model views</div>
+                </div>
+                <span class="vertical-tab-pill" id="vtab-pill-2">Locked</span>
+            </button>
+            <button type="button" class="vertical-tab" data-tab="3" onclick="setStudioTab(3)">
+                <div>
+                    <div class="vertical-tab-title">Image to Model without Scraping</div>
+                    <div class="vertical-tab-sub">Pipeline module</div>
+                </div>
+                <span class="vertical-tab-pill">501</span>
+            </button>
+            <button type="button" class="vertical-tab active" data-tab="4" onclick="setStudioTab(4)">
+                <div>
+                    <div class="vertical-tab-title">Image to Model with Scraping</div>
+                    <div class="vertical-tab-sub">3D generation &amp; viewer</div>
+                </div>
+                <span class="vertical-tab-pill" id="vtab-pill-4">Active</span>
+            </button>
         </div>
 
         <div class="studio-body">
@@ -1312,7 +1721,35 @@
 
             <!-- Right 3D Viewport -->
             <div class="studio-viewport-wrap">
-                <!-- Generating Loading State -->
+                <!-- Vertical 1: Image to Image with Scraping (_diag result / shimmer) -->
+                <div class="studio-subpanel" id="studio-panel-1"></div>
+
+                <!-- Vertical 2: Image to Image without Scraping (post-generation multiview cutouts) -->
+                <div class="studio-subpanel" id="studio-panel-2"></div>
+
+                <!-- Vertical 3: Image to Model without Scraping (Skeleton handoff + 501 Not Implemented Yet) -->
+                <div class="studio-subpanel" id="studio-panel-3">
+                    <div class="diag-shimmer-box" style="min-height:420px;padding:28px;gap:18px;">
+                        <div style="width:100%;max-width:440px;display:flex;flex-direction:column;gap:12px;z-index:1;">
+                            <div style="height:16px;width:45%;border-radius:8px;background:rgba(148,163,184,0.22);"></div>
+                            <div style="height:120px;width:100%;border-radius:10px;background:rgba(148,163,184,0.16);border:1px dashed rgba(239,68,68,0.35);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;position:relative;overflow:hidden;">
+                                <div class="err501-scan"></div>
+                                <div class="err501-tag">ERR_501 // SKELETAL_HANDOFF</div>
+                                <div class="err501-code" style="font-size:36px;">501</div>
+                            </div>
+                            <div style="height:12px;width:78%;border-radius:6px;background:rgba(148,163,184,0.2);"></div>
+                            <div style="height:12px;width:58%;border-radius:6px;background:rgba(148,163,184,0.16);"></div>
+                        </div>
+                        <div style="text-align:center;z-index:1;">
+                            <div style="font-size:18px;font-weight:700;color:#f1f5f9;">Not Implemented Yet</div>
+                            <div style="font-size:13px;color:#94a3b8;max-width:420px;margin-top:6px;">
+                                Image to Model without Scraping is scheduled for a future milestone. Switch to another vertical above to inspect views or the 3D model.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Vertical 4: Generating Loading State & 3D Viewer -->
                 <div class="viewport-loader" id="viewport-loader">
                     <div class="cube-scene">
                         <div class="cube-spinner">
@@ -1369,7 +1806,10 @@
         let currentResults = [];
         let selectedUrls = new Set();
         let currentJobId = null;
+        let lastQuery = "";
         let pollInterval = null;
+        let currentMultiviewUrl = null;
+        let tab2Busy = false;
 
         const themeToggle = $("theme-toggle");
         function applyTheme(dark) {
@@ -1487,7 +1927,7 @@
             fd.append("prompt", $("prompt").value);
             fd.append("product_id", $("pid").value);
             fd.append("link", $("link").value);
-                fd.append("n", $("img-count").value || 20);
+            fd.append("n", $("img-count").value || 20);
 
             $("go").disabled = true;
             $("go").textContent = "Searching & Verifying...";
@@ -1510,6 +1950,7 @@
                 if (!r.ok) throw new Error(d.detail || d.message || `Request failed with status ${r.status}`);
 
                 $("stats").className = "active";
+                lastQuery = d.query || "";
                 const roundsText = d.rounds > 1 ? ` (${d.rounds} search rounds)` : "";
                 $("stats").innerHTML = `Query: <b>${d.query || '(none)'}</b>${roundsText}<br>`
                     + `Downloaded & processed <b>${d.downloaded}</b> images → `
@@ -1608,6 +2049,154 @@
         // ==========================================
         // 3D STUDIO WORKSPACE LOGIC
         // ==========================================
+        let selectedPipelineMode = 4;
+        let activeStudioTab = 4;
+        let currentJobStatus = "idle";
+        let currentJobViews = null;
+        let tab2Revealed = false;
+        let diagSheetMode = "debug";
+
+        function setPipelineMode(mode) {
+            selectedPipelineMode = mode;
+            document.querySelectorAll("#dashboard-modes .mode-box").forEach(el => {
+                el.classList.toggle("active", Number(el.dataset.mode) === mode);
+            });
+        }
+
+        function setStudioTab(tab) {
+            activeStudioTab = tab;
+            document.querySelectorAll("#studio-verticals-bar .vertical-tab").forEach(el => {
+                el.classList.toggle("active", Number(el.dataset.tab) === tab);
+            });
+            renderStudioPanels();
+        }
+
+        function setDiagSheetMode(mode) {
+            diagSheetMode = mode;
+            renderStudioPanels();
+        }
+
+        function revealTab2Cutouts() {
+            tab2Revealed = true;
+            renderStudioPanels();
+        }
+
+        function renderStudioPanels() {
+            const p1 = $("studio-panel-1");
+            const p2 = $("studio-panel-2");
+            const p3 = $("studio-panel-3");
+            const loader = $("viewport-loader");
+            const mv = $("model-viewer");
+            const ctrls = $("viewport-controls");
+
+            [p1, p2, p3].forEach(p => p.classList.remove("active"));
+
+            // Update vertical tab status pills
+            const hasDiag = !!(currentJobViews && (currentJobViews.contact_sheet_url || currentJobViews.debug_sheet_url));
+            $("vtab-pill-1").textContent = hasDiag ? "Ready" : (currentJobStatus === "failed" ? "N/A" : "Loading");
+            $("vtab-pill-2").textContent = currentJobStatus === "done" ? (tab2Revealed ? "Shown" : "Ready") : "Locked";
+            $("vtab-pill-4").textContent = currentJobStatus === "done" ? "Done" : (currentJobStatus === "failed" ? "Failed" : "Live");
+
+            if (activeStudioTab === 1) {
+                loader.style.display = "none";
+                mv.style.display = "none";
+                ctrls.style.display = "none";
+                p1.classList.add("active");
+
+                if (!hasDiag) {
+                    p1.innerHTML = `
+                        <div class="diag-shimmer-box">
+                            <div style="font-size:15px;font-weight:700;z-index:1;">Generating _diag.py Multi-View Sheet...</div>
+                            <div style="font-size:12px;opacity:0.8;z-index:1;">Segmenting, scoring, and classifying angles</div>
+                        </div>
+                    `;
+                } else {
+                    const imgUrl = (diagSheetMode === "contact" && currentJobViews.contact_sheet_url)
+                        ? currentJobViews.contact_sheet_url
+                        : (currentJobViews.debug_sheet_url || currentJobViews.contact_sheet_url);
+                    const verdict = currentJobViews.verdict ? `<span class="pipeline-badge">${escapeHtml(currentJobViews.verdict)}</span>` : "";
+                    p1.innerHTML = `
+                        <div class="diag-result-bar">
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                <strong style="color:var(--text-main);font-size:14px;">_diag.py Output</strong>
+                                ${verdict}
+                            </div>
+                            <div style="display:flex;gap:8px;">
+                                ${currentJobViews.contact_sheet_url ? `<button type="button" class="btn-history" onclick="setDiagSheetMode('contact')">Contact Sheet</button>` : ""}
+                                ${currentJobViews.debug_sheet_url ? `<button type="button" class="btn-history" onclick="setDiagSheetMode('debug')">Debug Sheet</button>` : ""}
+                            </div>
+                        </div>
+                        <img src="${imgUrl}?t=${Date.now()}" class="diag-sheet-img" alt="_diag multi-view result">
+                    `;
+                }
+                return;
+            }
+
+            if (activeStudioTab === 2) {
+                loader.style.display = "none";
+                mv.style.display = "none";
+                ctrls.style.display = "none";
+                p2.classList.add("active");
+
+                if (currentJobStatus !== "done") {
+                    p2.innerHTML = `
+                        <div class="diag-shimmer-box" style="min-height:360px;">
+                            <div style="font-size:15px;font-weight:700;z-index:1;">Waiting for 3D Model Generation...</div>
+                            <div style="font-size:12px;opacity:0.8;z-index:1;">Multiview capture unlocks once the model is ready</div>
+                            <button type="button" class="btn-generate-3d" style="margin-top:8px;z-index:1;" disabled>Capture Multiview Images</button>
+                        </div>
+                    `;
+                } else if (tab2Busy) {
+                    p2.innerHTML = `
+                        <div class="diag-shimmer-box" style="min-height:360px;">
+                            <div style="font-size:15px;font-weight:700;z-index:1;">Capturing Multiview Images from 3D Model...</div>
+                            <div style="font-size:12px;opacity:0.8;z-index:1;">Rendering 8 camera angles &amp; saving to multiview/</div>
+                        </div>
+                    `;
+                } else if (!tab2Revealed) {
+                    const btnLabel = currentMultiviewUrl ? "Show Multiview Image" : "Capture & Show Multiview";
+                    p2.innerHTML = `
+                        <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;">
+                            <div style="font-size:16px;font-weight:700;color:var(--text-main);">Model Ready — 8-Angle Multiview Sheet</div>
+                            <div style="font-size:13px;color:var(--text-muted);">${currentMultiviewUrl ? "Saved multiview image found in test2/multiview/. Click below to view it." : "Click below to capture multiview renders from the generated 3D model and save to test2/multiview/."}</div>
+                            <button type="button" class="btn-generate-3d" onclick="captureAndShowMultiview()">${btnLabel}</button>
+                        </div>
+                    `;
+                } else {
+                    p2.innerHTML = `
+                        <div class="diag-result-bar">
+                            <strong style="color:var(--text-main);font-size:14px;">Captured Model Multiview</strong>
+                            <div style="display:flex;gap:8px;">
+                                <button type="button" class="btn-history" onclick="captureAndShowMultiview(true)">Re-capture</button>
+                                <a class="btn-history" style="text-decoration:none;" href="${currentMultiviewUrl}" download="multiview_${currentJobId || 'model'}.png">Download</a>
+                            </div>
+                        </div>
+                        <img src="${currentMultiviewUrl}" class="diag-sheet-img" alt="Captured model multiview">
+                    `;
+                }
+                return;
+            }
+
+            if (activeStudioTab === 3) {
+                loader.style.display = "none";
+                mv.style.display = "none";
+                ctrls.style.display = "none";
+                p3.classList.add("active");
+                return;
+            }
+
+            // Tab 4: standard 3D generation / model viewer
+            if (currentJobStatus === "done" && (mv.src || mv.getAttribute("src"))) {
+                loader.style.display = "none";
+                mv.style.display = "block";
+                ctrls.style.display = "flex";
+            } else {
+                loader.style.display = "flex";
+                mv.style.display = "none";
+                ctrls.style.display = "none";
+            }
+        }
+
         function openStudio() {
             $("search-view").style.display = "none";
             $("selection-bar").classList.remove("active");
@@ -1619,6 +2208,7 @@
             $("source-thumbnails").innerHTML = Array.from(selectedUrls).map(u => `
                 <img src="${u}" referrerpolicy="no-referrer" class="source-thumb" alt="Source view">
             `).join("");
+            setStudioTab(selectedPipelineMode || 4);
         }
 
         function exitStudio() {
@@ -1637,19 +2227,25 @@
                 return;
             }
 
+            currentJobStatus = "processing";
+            currentJobViews = null;
+            currentMultiviewUrl = null;
+            tab2Busy = false;
+            tab2Revealed = false;
+            diagSheetMode = "debug";
             openStudio();
 
             // Reset studio viewport & UI state
-            $("viewport-loader").style.display = "flex";
-            $("model-viewer").style.display = "none";
-            $("viewport-controls").style.display = "none";
+            $("model-viewer").removeAttribute("src");
             $("btn-download-glb").disabled = true;
+            $("btn-multiview").disabled = true;
             $("status-dot").className = "status-pulse-dot";
             $("status-title").textContent = "Submitting reconstruction job...";
             $("status-percent").textContent = "5%";
             $("progress-fill").style.width = "5%";
             $("loader-sub").textContent = "Uploading multi-view shots to 3D pipeline...";
             $("studio-terminal").innerHTML = `<div class="log-entry">[${new Date().toLocaleTimeString()}] Submitting ${selectedUrls.size} images to 3D pipeline...</div>`;
+            renderStudioPanels();
 
             try {
                 const res = await fetch("/generate-3d", {
@@ -1708,6 +2304,14 @@
                         $("pipeline-badge").textContent = job.pipeline;
                     }
 
+                    if (job.views && !currentJobViews) {
+                        currentJobViews = job.views;
+                        if (activeStudioTab === 1) renderStudioPanels();
+                    }
+                    if (job.status && job.status !== currentJobStatus && job.status !== "done") {
+                        currentJobStatus = job.status;
+                    }
+
                     // Update Logs
                     if (job.logs && job.logs.length) {
                         $("studio-terminal").innerHTML = job.logs.map(l => `<div class="log-entry">${l}</div>`).join("");
@@ -1718,6 +2322,8 @@
                     if (job.status === "done" && job.model_url) {
                         clearInterval(pollInterval);
                         pollInterval = null;
+                        currentJobStatus = "done";
+                        if (job.views) currentJobViews = job.views;
 
                         $("status-dot").className = "status-pulse-dot done";
                         $("status-title").textContent = "3D Reconstruction Ready!";
@@ -1727,19 +2333,23 @@
                         // Display in Google Model Viewer
                         const mv = $("model-viewer");
                         mv.src = job.model_url;
-                        mv.style.display = "block";
-                        $("viewport-loader").style.display = "none";
-                        $("viewport-controls").style.display = "flex";
                         $("btn-download-glb").disabled = false;
                         $("btn-download-glb").onclick = () => window.open(job.model_url, "_blank");
+                        mvReady({
+                            title: lastQuery || ($("prompt") ? $("prompt").value : ""), id: currentJobId || "",
+                            file: activeTab === "file" ? selectedFile : null, url: activeTab === "file" ? "" : selectedUrl
+                        });
+                        renderStudioPanels();
 
                     } else if (job.status === "failed") {
                         clearInterval(pollInterval);
                         pollInterval = null;
+                        currentJobStatus = "failed";
 
                         $("status-dot").className = "status-pulse-dot err";
                         $("status-title").textContent = "Reconstruction Failed";
                         $("loader-sub").textContent = job.error || "An error occurred during reconstruction.";
+                        renderStudioPanels();
                     }
 
                 } catch (e) {
@@ -1758,6 +2368,242 @@
             const mv = $("model-viewer");
             mv.cameraOrbit = "45deg 55deg 2.5m";
             mv.cameraTarget = "auto auto auto";
+        }
+
+        // ---------- Multiview contact sheet ----------
+        // Camera angles [azimuth deg, polar deg] captured from the model viewer.
+        // Use 6 entries for a 3x2 sheet, 8 for a 4x2 sheet.
+        const MV_VIEWS = [[0, 82], [45, 68], [90, 82], [135, 68], [180, 82], [270, 82], [315, 68], [0, 12]];
+        const MV_TILE = 380, MV_REF = 760, MV_PAD = 70, MV_GAP = 36, MV_LABEL = 46, MV_TITLE_H = 150;
+        let mvContext = { title: "", id: "", file: null, url: "" };
+
+        // Called wherever a model becomes visible: remembers its title / reference image and enables the button.
+        function mvReady(ctx) {
+            mvContext = ctx;
+            $("btn-multiview").disabled = false;
+        }
+
+        const mvFrame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const mvWait = ms => new Promise(r => setTimeout(r, ms));
+
+        async function mvCapture(mv, theta, phi) {
+            mv.cameraOrbit = `${theta}deg ${phi}deg auto`;
+            mv.jumpCameraToGoal();
+            await mvFrame();
+            await mvWait(90);
+            return createImageBitmap(await mv.toBlob({ mimeType: "image/png" }));
+        }
+
+        function mvAlphaBox(bmp) {
+            const c = document.createElement("canvas");
+            c.width = bmp.width; c.height = bmp.height;
+            const x = c.getContext("2d", { willReadFrequently: true });
+            x.drawImage(bmp, 0, 0);
+            const d = x.getImageData(0, 0, c.width, c.height).data;
+            let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+            for (let y = 0; y < c.height; y += 2) {
+                for (let xx = 0; xx < c.width; xx += 2) {
+                    if (d[(y * c.width + xx) * 4 + 3] > 16) {
+                        if (xx < x0) x0 = xx; if (xx > x1) x1 = xx;
+                        if (y < y0) y0 = y; if (y > y1) y1 = y;
+                    }
+                }
+            }
+            if (x1 < 0) return null;
+            const full = (x1 - x0 + 1) * (y1 - y0 + 1) > 0.98 * c.width * c.height;   // opaque background: no crop
+            return full ? null : { x0, y0, x1, y1 };
+        }
+
+        async function mvLoadReference(c) {
+            try {
+                if (c.file) return await createImageBitmap(c.file);
+                if (c.url) {
+                    const r = await fetch(c.url, { mode: "cors", referrerPolicy: "no-referrer" });
+                    if (!r.ok) throw new Error("HTTP " + r.status);
+                    return await createImageBitmap(await r.blob());
+                }
+            } catch (e) {
+                console.warn("Reference image unavailable for the sheet:", e);
+            }
+            return null;
+        }
+
+        function mvFit(ctx, text, maxW) {
+            if (ctx.measureText(text).width <= maxW) return text;
+            while (text.length > 1 && ctx.measureText(text + "…").width > maxW) text = text.slice(0, -1);
+            return text + "…";
+        }
+
+        function mvBox(ctx, x, y, size, bg) {
+            ctx.fillStyle = bg;
+            ctx.fillRect(x, y, size, size);
+            ctx.strokeStyle = "#111";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x + 1, y + 1, size - 2, size - 2);
+        }
+
+        async function renderMultiviewSheet(onStatus) {
+            const mv = $("model-viewer");
+            if (!mv || !mv.src) throw new Error("No model loaded.");
+            const c = mvContext;
+            const prevDisplay = mv.style.display;
+            const prevOpacity = mv.style.opacity;
+            const prevPos = mv.style.position;
+            const prevPointer = mv.style.pointerEvents;
+            if (prevDisplay === "none") {
+                mv.style.position = "absolute";
+                mv.style.inset = "0";
+                mv.style.width = "100%";
+                mv.style.height = "100%";
+                mv.style.opacity = "0";
+                mv.style.pointerEvents = "none";
+                mv.style.display = "block";
+                await mvFrame();
+            }
+            const saved = { orbit: mv.cameraOrbit, target: mv.cameraTarget, rotate: mv.autoRotate };
+            try {
+                if (!mv.loaded) await new Promise(r => mv.addEventListener("load", r, { once: true }));
+                mv.autoRotate = false;
+                const shots = [];
+                for (let i = 0; i < MV_VIEWS.length; i++) {
+                    if (onStatus) onStatus(`Rendering ${i + 1}/${MV_VIEWS.length}...`);
+                    shots.push(await mvCapture(mv, MV_VIEWS[i][0], MV_VIEWS[i][1]));
+                }
+                if (onStatus) onStatus("Building sheet...");
+
+                let u = null;
+                for (const s of shots) {
+                    const b = mvAlphaBox(s);
+                    if (!b) { u = null; break; }
+                    u = u ? { x0: Math.min(u.x0, b.x0), y0: Math.min(u.y0, b.y0), x1: Math.max(u.x1, b.x1), y1: Math.max(u.y1, b.y1) } : b;
+                }
+                const sw = shots[0].width, sh = shots[0].height;
+                let crop = { sx: 0, sy: 0, s: Math.max(sw, sh) };
+                if (u) {
+                    const side = Math.max(u.x1 - u.x0 + 1, u.y1 - u.y0 + 1) * 1.10;
+                    crop = { sx: (u.x0 + u.x1) / 2 - side / 2, sy: (u.y0 + u.y1) / 2 - side / 2, s: side };
+                }
+
+                const showRef = !!(c.file || c.url);
+                const ref = showRef ? await mvLoadReference(c) : null;
+                const n = shots.length, cols = n > 6 ? 4 : 3, rows = Math.ceil(n / cols);
+                const gridW = cols * MV_TILE + (cols - 1) * MV_GAP;
+                const gridH = rows * (MV_TILE + MV_LABEL) + (rows - 1) * MV_GAP;
+                const bodyH = Math.max(gridH, showRef ? MV_REF + MV_LABEL : 0);
+                const refW = showRef ? MV_REF + 90 : 0;
+                const W = MV_PAD + refW + gridW + MV_PAD, H = MV_TITLE_H + bodyH + MV_PAD;
+
+                const cv = document.createElement("canvas");
+                cv.width = W; cv.height = H;
+                const ctx = cv.getContext("2d");
+                ctx.fillStyle = "#fff";
+                ctx.fillRect(0, 0, W, H);
+                ctx.fillStyle = "#000";
+                ctx.textBaseline = "alphabetic";
+                ctx.font = "bold 46px Georgia, 'Times New Roman', serif";
+                const title = (c.title || "Product").trim();
+                ctx.fillText(mvFit(ctx, title, W - 2 * MV_PAD), MV_PAD, 98);
+
+                if (showRef) {
+                    const refY = MV_TITLE_H + (bodyH - (MV_REF + MV_LABEL)) / 2;
+                    ctx.font = "24px Georgia, 'Times New Roman', serif";
+                    ctx.textAlign = "center";
+                    ctx.fillStyle = "#000";
+                    ctx.fillText("Reference Image", MV_PAD + MV_REF / 2, refY + 30);
+                    mvBox(ctx, MV_PAD, refY + MV_LABEL, MV_REF, "#f3f4f6");
+                    if (ref) {
+                        const k = Math.min(MV_REF * 0.96 / ref.width, MV_REF * 0.96 / ref.height);
+                        const rw = ref.width * k, rh = ref.height * k;
+                        ctx.drawImage(ref, MV_PAD + (MV_REF - rw) / 2, refY + MV_LABEL + (MV_REF - rh) / 2, rw, rh);
+                    } else {
+                        ctx.fillStyle = "#6b7280";
+                        ctx.font = "22px Georgia, serif";
+                        ctx.fillText("Reference image unavailable", MV_PAD + MV_REF / 2, refY + MV_LABEL + MV_REF / 2);
+                    }
+                }
+
+                const gx = MV_PAD + refW;
+                const gy = MV_TITLE_H + (bodyH - gridH) / 2;
+                for (let i = 0; i < n; i++) {
+                    const x = gx + (i % cols) * (MV_TILE + MV_GAP);
+                    const y = gy + Math.floor(i / cols) * (MV_TILE + MV_LABEL + MV_GAP);
+                    ctx.fillStyle = "#000";
+                    ctx.font = "24px Georgia, 'Times New Roman', serif";
+                    ctx.textAlign = "center";
+                    ctx.fillText(`Rendered Image ${String(i + 1).padStart(2, "0")}`, x + MV_TILE / 2, y + 30);
+                    mvBox(ctx, x, y + MV_LABEL, MV_TILE, "#efeff1");
+                    ctx.drawImage(shots[i], crop.sx, crop.sy, crop.s, crop.s, x + 2, y + MV_LABEL + 2, MV_TILE - 4, MV_TILE - 4);
+                }
+
+                const blob = await new Promise(r => cv.toBlob(r, "image/png"));
+                const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "product";
+                return { blob, slug, id: c.id || currentJobId || "model" };
+            } finally {
+                mv.cameraOrbit = saved.orbit;
+                mv.cameraTarget = saved.target;
+                mv.autoRotate = saved.rotate;
+                mv.jumpCameraToGoal();
+                mv.style.display = prevDisplay;
+                mv.style.opacity = prevOpacity;
+                mv.style.position = prevPos;
+                mv.style.pointerEvents = prevPointer;
+            }
+        }
+
+        async function saveMultiviewBlob(blob) {
+            const fd = new FormData();
+            fd.append("job_id", currentJobId || mvContext.id || "model");
+            fd.append("image", blob, "multiview.png");
+            const res = await fetch("/save-multiview", { method: "POST", body: fd });
+            if (!res.ok) throw new Error("Failed to save multiview image.");
+            return res.json();
+        }
+
+        async function captureAndShowMultiview(force = false) {
+            if (!force && currentMultiviewUrl) {
+                tab2Revealed = true;
+                renderStudioPanels();
+                return;
+            }
+            tab2Busy = true;
+            renderStudioPanels();
+            try {
+                const { blob } = await renderMultiviewSheet();
+                const saved = await saveMultiviewBlob(blob);
+                currentMultiviewUrl = `${saved.url}?t=${Date.now()}`;
+                tab2Revealed = true;
+            } catch (e) {
+                console.error("Multiview capture failed:", e);
+                alert("Could not capture multiview image: " + e.message);
+            } finally {
+                tab2Busy = false;
+                renderStudioPanels();
+            }
+        }
+
+        async function downloadMultiview() {
+            const mv = $("model-viewer");
+            const btn = $("btn-multiview"), label = $("btn-multiview-label");
+            if (!mv || !mv.src || btn.disabled) return;
+            btn.disabled = true;
+            try {
+                const { blob, slug, id } = await renderMultiviewSheet(txt => { label.textContent = txt; });
+                try {
+                    const saved = await saveMultiviewBlob(blob);
+                    currentMultiviewUrl = `${saved.url}?t=${Date.now()}`;
+                } catch (_) {}
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(blob);
+                a.download = `multiview_${slug}_${id}.png`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+                label.textContent = "Multiview image";
+            } catch (e) {
+                console.error("Multiview export failed:", e);
+                label.textContent = "Failed - retry";
+            } finally {
+                btn.disabled = false;
+            }
         }
 
         function downloadGlb() {
@@ -1821,6 +2667,17 @@
                 pollInterval = null;
             }
             currentJobId = item.job_id;
+            currentJobStatus = "done";
+            currentJobViews = {
+                contact_sheet_url: item.contact_sheet_url || null,
+                debug_sheet_url: item.debug_sheet_url || null,
+                cutouts: item.cutouts || [],
+                verdict: item.verdict || null,
+            };
+            currentMultiviewUrl = item.multiview_url || null;
+            tab2Busy = false;
+            tab2Revealed = false;
+            diagSheetMode = "debug";
             openStudio();
 
             const srcs = item.source_images || [];
@@ -1836,11 +2693,10 @@
 
             const mv = $("model-viewer");
             mv.src = item.model_url;
-            mv.style.display = "block";
-            $("viewport-loader").style.display = "none";
-            $("viewport-controls").style.display = "flex";
             $("btn-download-glb").disabled = false;
             $("btn-download-glb").onclick = () => window.open(item.model_url, "_blank");
+            mvReady({ title: item.prompt || item.job_id, id: item.job_id, file: null, url: srcs[0] || "" });
+            setStudioTab(4);
 
             const logs = [
                 `Loaded previous output: ${item.model_url} (${item.size_kb} KB)`,
@@ -1855,6 +2711,12 @@
             const file = event.target.files && event.target.files[0];
             if (!file) return;
             const blobUrl = URL.createObjectURL(file);
+            currentJobId = "local";
+            currentJobStatus = "done";
+            currentJobViews = null;
+            currentMultiviewUrl = null;
+            tab2Busy = false;
+            tab2Revealed = false;
             openStudio();
             $("status-dot").className = "status-pulse-dot done";
             $("status-title").textContent = "Local GLB Loaded";
@@ -1864,10 +2726,9 @@
             $("studio-subtitle").textContent = file.name;
             const mv = $("model-viewer");
             mv.src = blobUrl;
-            mv.style.display = "block";
-            $("viewport-loader").style.display = "none";
-            $("viewport-controls").style.display = "flex";
             $("btn-download-glb").disabled = false;
+            mvReady({ title: file.name.replace(/\.(glb|gltf)$/i, ""), id: "local", file: null, url: "" });
+            setStudioTab(4);
             $("studio-terminal").innerHTML = `<div class="log-entry">Opened local file: ${escapeHtml(file.name)}</div>`;
         }
 
