@@ -1,4 +1,4 @@
-import re
+import os, re
 from collections import Counter, defaultdict
 import numpy as np
 import ifcopenshell
@@ -14,8 +14,32 @@ def load_ifc(path):
     model = ifcopenshell.open(path)
     scale = uu.calculate_unit_scale(model)  # file length unit -> metres
     settings = ifcopenshell.geom.settings()
-    elements, lo, hi = [], None, None
+    bboxes = {}
+    lo, hi = None, None
+    try:
+        it = ifcopenshell.geom.iterator(
+            settings, model,
+            num_threads=min(4, os.cpu_count() or 2),
+            exclude=["IfcOpeningElement"],
+        )
+        if it.initialize():
+            while True:
+                shape = it.get()
+                v = us.get_vertices(shape.geometry)
+                if len(v):
+                    size = v.max(axis=0) - v.min(axis=0)
+                    bboxes[shape.id] = size
+                    if shape.type not in SKIP:
+                        m = us.get_shape_matrix(shape)
+                        w = v @ m[:3, :3].T + m[:3, 3]
+                        lo = w.min(axis=0) if lo is None else np.minimum(lo, w.min(axis=0))
+                        hi = w.max(axis=0) if hi is None else np.maximum(hi, w.max(axis=0))
+                if not it.next():
+                    break
+    except Exception:
+        pass
 
+    elements = []
     for e in model.by_type("IfcElement") + model.by_type("IfcSpace"):
         if e.is_a("IfcOpeningElement"):
             continue
@@ -38,23 +62,13 @@ def load_ifc(path):
                 if q.is_a("IfcQuantityLength"):
                     d[q.Name] = f"{q.LengthValue * scale:.3f} m"
                 elif q.is_a("IfcQuantityArea"):
-                    d[q.Name] = f"{q.AreaValue:.2f} (file area unit)"
+                    d[q.Name] = f"{q.AreaValue * (scale ** 2):.2f} m²"
                 elif q.is_a("IfcQuantityVolume"):
-                    d[q.Name] = f"{q.VolumeValue:.2f} (file volume unit)"
+                    d[q.Name] = f"{q.VolumeValue * (scale ** 3):.2f} m³"
 
-        if e.Representation:
-            try:
-                shape = ifcopenshell.geom.create_shape(settings, e)
-                v = us.get_vertices(shape.geometry)  # metres, local axes
-                size = v.max(axis=0) - v.min(axis=0)
-                d["box X x Y x Z"] = " x ".join(f"{s:.3f}" for s in size) + " m"
-                if e.is_a() not in SKIP:
-                    m = us.get_shape_matrix(shape)
-                    w = v @ m[:3, :3].T + m[:3, 3]
-                    lo = w.min(axis=0) if lo is None else np.minimum(lo, w.min(axis=0))
-                    hi = w.max(axis=0) if hi is None else np.maximum(hi, w.max(axis=0))
-            except Exception:
-                pass  # some elements have no usable geometry
+        size = bboxes.get(e.id())
+        if size is not None:
+            d["box X x Y x Z"] = " x ".join(f"{s:.3f}" for s in size) + " m"
         elements.append(item)
 
     projects = model.by_type("IfcProject")
@@ -70,7 +84,7 @@ def load_ifc(path):
     return {"summary": "\n".join(summary), "elements": elements}
 
 
-def relevant_facts(data, question, limit=6000):
+def relevant_facts(data, question, limit=2000):
     """Pick only the elements the question is about, so a small model can cope."""
     words = {w.rstrip("s") for w in re.findall(r"[a-z]+", question.lower())}
     groups = defaultdict(list)

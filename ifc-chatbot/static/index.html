@@ -50,8 +50,8 @@ const $ = id => document.getElementById(id);
 const empty = $('empty');
 let ifc = null, history = [], session = 0;
 
-// Talks to the Python backend in app.py
-async function askModel(question, ifc, history) {
+// Talks to the Python backend in app.py (streams tokens as they arrive)
+async function askModel(question, ifc, history, onToken) {
   if (!ifc) return 'Attach an .ifc file first.';
   const call = async (url, options) => {
     const res = await fetch(url, options);
@@ -64,9 +64,37 @@ async function askModel(question, ifc, history) {
     form.append('file', ifc.file);
     ifc.id = (await call('/upload', {method: 'POST', body: form})).id;
   }
-  const out = await call('/chat', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({id: ifc.id, question, history})});
-  return out.answer;
+  const res = await fetch('/chat', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({id: ifc.id, question, history, stream: true})
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '', full = '';
+  while (true) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, {stream: true});
+    const lines = buf.split('\n');
+    buf = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      const payload = line.slice(6).trim();
+      if (payload === '[DONE]') continue;
+      const obj = JSON.parse(payload);
+      if (obj.error) throw new Error(obj.error);
+      if (obj.token) {
+        full += obj.token;
+        if (onToken) onToken(full);
+      }
+    }
+  }
+  return full || 'No response from model.';
 }
 
 function add(role, text) {
@@ -89,10 +117,42 @@ async function send() {
   const reply = add('bot', 'Thinking…');
   $('send').disabled = true;
   let answer;
-  try { answer = await askModel(q, ifc, history); }
-  catch (e) { answer = 'Could not get an answer: ' + e.message; }
+  let targetText = '', shownLen = 0, rafId = 0, streamDone = false;
+  const tick = () => {
+    if (mine !== session) return;
+    if (shownLen < targetText.length) {
+      const gap = targetText.length - shownLen;
+      const step = Math.max(1, Math.ceil(gap / 8));
+      shownLen = Math.min(targetText.length, shownLen + step);
+      reply.textContent = targetText.slice(0, shownLen);
+      $('scroll').scrollTop = $('scroll').scrollHeight;
+    }
+    if (!streamDone || shownLen < targetText.length) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      rafId = 0;
+    }
+  };
+  try {
+    answer = await askModel(q, ifc, history, txt => {
+      if (mine !== session) return;
+      targetText = txt;
+      if (!rafId) rafId = requestAnimationFrame(tick);
+    });
+    streamDone = true;
+    targetText = answer;
+    if (rafId) cancelAnimationFrame(rafId);
+    if (mine === session) {
+      reply.textContent = answer;
+      $('scroll').scrollTop = $('scroll').scrollHeight;
+    }
+  } catch (e) {
+    streamDone = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    answer = 'Could not get an answer: ' + e.message;
+    if (mine === session) reply.textContent = answer;
+  }
   if (mine !== session) return;
-  reply.textContent = answer;
   history.push({role: 'user', content: q}, {role: 'assistant', content: answer});
   $('send').disabled = false;
 }
@@ -105,10 +165,7 @@ $('file').onchange = async () => {
     add('bot', 'That is not an .ifc file. Choose a file ending in .ifc.');
     return;
   }
-  const mine = session;
-  const text = await file.text();
-  if (mine !== session) return;
-  ifc = {name: file.name, file, text};
+  ifc = {name: file.name, file};
   $('chip').textContent = 'Attached: ' + file.name;
   $('chip').hidden = false;
 };

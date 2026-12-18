@@ -1,13 +1,12 @@
-import os, tempfile, uuid
+import json, os, tempfile, uuid
 import requests
-from flask import Flask, request, jsonify
+from flask import Flask, Response, request, jsonify, stream_with_context
 from ifc_reader import load_ifc, relevant_facts
 
 # Any OpenAI-compatible server works. Default: Ollama on this laptop.
-URL = os.getenv("MODEL_URL", "http://localhost:11434/v1/chat/completions")
-MODEL = os.getenv("MODEL_NAME", "qwen2.5:3b")
-SYSTEM = ("You answer questions about a building model using only the facts given. "
-          "Include units. If the facts do not contain the answer, say so. Reply in English.")
+URL = os.getenv("MODEL_URL", "http://localhost:11434/api/chat")
+MODEL = os.getenv("MODEL_NAME", "qwen2.5:1.5b")
+SYSTEM = "Answer about the building model using only FACTS. Include units. Be concise; if missing, say so."
 
 app = Flask(__name__, static_folder="static")
 files = {}
@@ -38,16 +37,68 @@ def chat():
     data = files.get(body["id"])
     if not data:
         return jsonify(error="File not found. Start a new chat and attach it again."), 404
-    history = [{"role": m["role"], "content": m["content"][:500]} for m in body["history"][-4:]]
+    history = [{"role": m["role"], "content": m["content"][:300]} for m in body["history"][-2:]]
     facts = relevant_facts(data, body["question"])
     messages = [{"role": "system", "content": SYSTEM}, *history,
                 {"role": "user", "content": f"FACTS:\n{facts}\n\nQUESTION: {body['question']}"}]
-    try:
-        r = requests.post(URL, json={"model": MODEL, "messages": messages, "temperature": 0.1}, timeout=600)
-        r.raise_for_status()
-        return jsonify(answer=r.json()["choices"][0]["message"]["content"])
-    except Exception as e:
-        return jsonify(error=f"Model server problem: {e}"), 502
+    max_tok = int(os.getenv("MAX_TOKENS", "280"))
+    is_ollama = URL.rstrip("/").endswith("/api/chat")
+    stream = bool(body.get("stream", False))
+    if is_ollama:
+        payload = {
+            "model": MODEL,
+            "messages": messages,
+            "stream": stream,
+            "keep_alive": "30m",
+            "options": {"temperature": 0.1, "num_ctx": 2048, "num_predict": max_tok},
+        }
+    else:
+        payload = {"model": MODEL, "messages": messages, "temperature": 0.1,
+                   "max_tokens": max_tok, "stream": stream}
+
+    if not stream:
+        try:
+            r = requests.post(URL, json=payload, timeout=600)
+            r.raise_for_status()
+            j = r.json()
+            ans = j["message"]["content"] if is_ollama else j["choices"][0]["message"]["content"]
+            return jsonify(answer=ans)
+        except Exception as e:
+            return jsonify(error=f"Model server problem: {e}"), 502
+
+    def generate():
+        try:
+            with requests.post(URL, json=payload, stream=True, timeout=600) as r:
+                r.raise_for_status()
+                for raw in r.iter_lines(decode_unicode=True):
+                    if not raw:
+                        continue
+                    if is_ollama:
+                        try:
+                            j = json.loads(raw)
+                        except Exception:
+                            continue
+                        delta = (j.get("message") or {}).get("content")
+                        if delta:
+                            yield f"data: {json.dumps({'token': delta})}\n\n"
+                        if j.get("done"):
+                            break
+                    elif raw.startswith("data: "):
+                        chunk = raw[6:].strip()
+                        if chunk == "[DONE]":
+                            break
+                        try:
+                            delta = json.loads(chunk)["choices"][0]["delta"].get("content")
+                            if delta:
+                                yield f"data: {json.dumps({'token': delta})}\n\n"
+                        except Exception:
+                            continue
+        except Exception as e:
+            yield f"data: {json.dumps({'error': f'Model server problem: {e}'})}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return Response(stream_with_context(generate()), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 if __name__ == "__main__":
