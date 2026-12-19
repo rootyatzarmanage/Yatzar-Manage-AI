@@ -6,7 +6,6 @@ import {
   Sun,
   Bell,
   Box,
-  ChevronDown,
   User,
 } from 'lucide-react';
 import { POLLING_ACTIVE_STATUSES } from '../../utils/automatedRunner';
@@ -16,61 +15,54 @@ export default function Header() {
   const [notifOpen, setNotifOpen] = React.useState(false);
 
   return (
-    <header className="sticky top-0 z-40 flex items-center justify-between h-16 px-6 bg-white border-b border-[#E2E8F0] dark:bg-[#0E172E] dark:border-[#1E2C52] shadow-sm transition-colors">
+    <header className="sticky top-0 z-40 flex items-center justify-between h-14 px-5 bg-white border-b border-[#E4E4E7] dark:bg-[#0E1016] dark:border-white/[0.08] transition-colors">
       {/* Brand Identity */}
-      <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-brand-500 flex items-center justify-center text-white shadow-md shadow-brand-500/25">
-          <Box className="w-6 h-6 stroke-[2.2]" />
+      <div className="flex items-center gap-2.5">
+        <div className="w-8 h-8 rounded-lg bg-[#09090B] dark:bg-white flex items-center justify-center text-white dark:text-[#09090B]">
+          <Box className="w-4 h-4 stroke-[2.2]" />
         </div>
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-bold tracking-tight text-[#1C2434] dark:text-white flex items-center gap-1.5">
-              Product Asset Factory
-            </h1>
-            <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-brand-50 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 border border-brand-200 dark:border-brand-500/30">
-              AI 2D→3D
-            </span>
-          </div>
-          <p className="text-xs text-[#64748B] dark:text-[#8D9CB8]">
-            Uncertainty-Aware Procedural CAD Pipeline
-          </p>
+        <div className="flex items-baseline gap-2">
+          <h1 className="text-sm font-semibold tracking-tight text-[#09090B] dark:text-white">
+            Yatzar Studio
+          </h1>
+          <span className="hidden sm:inline text-[11px] font-medium text-[#71717A] dark:text-[#9CA3AF]">
+            2D → 3D
+          </span>
         </div>
       </div>
 
       {/* Global Search Bar */}
-      <div className="hidden md:flex items-center flex-1 max-w-md mx-8">
+      <div className="hidden md:flex items-center flex-1 max-w-sm mx-6">
         <div className="relative w-full">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#94A3B8] dark:text-[#62718E]" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#71717A]" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search or type command..."
-            className="w-full pl-10 pr-12 py-2 text-xs bg-[#F1F5F9] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl text-[#1C2434] dark:text-white placeholder-[#94A3B8] dark:placeholder-[#62718E] focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-all"
+            placeholder="Filter products..."
+            className="w-full pl-8 pr-10 py-1.5 text-xs bg-[#F4F4F5] dark:bg-[#161922] border border-transparent focus:border-[#D4D4D8] dark:focus:border-white/15 rounded-lg text-[#09090B] dark:text-white placeholder-[#71717A] focus:outline-none focus:bg-white dark:focus:bg-[#12151D] transition-all"
           />
-          <kbd className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[#64748B] dark:text-[#8D9CB8] bg-white dark:bg-[#131E3D] border border-[#CBD5E1] dark:border-[#1E2C52] px-1.5 py-0.5 rounded shadow-2xs">
+          <kbd className="hidden lg:inline-block absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-medium text-[#71717A] px-1 py-0.2 rounded border border-[#E4E4E7] dark:border-white/10">
             ⌘K
           </kbd>
         </div>
       </div>
 
       {/* Right Controls */}
-      <div className="flex items-center gap-3.5">
-        {/* Active Jobs Widget */}
+      <div className="flex items-center gap-2">
         <ActiveJobsWidget />
 
-        {/* Instant Dark/Light Mode Toggle */}
         <button
           onClick={toggleDarkMode}
           type="button"
           aria-label={darkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
-          title={darkMode ? "Switch to Light Mode (Instant)" : "Switch to Dark Mode (Instant)"}
-          className="relative p-2 rounded-xl text-[#64748B] dark:text-[#94A3B8] hover:text-[#1C2434] dark:hover:text-white bg-[#F1F5F9]/80 dark:bg-[#111726] hover:bg-slate-200 dark:hover:bg-[#172033] border border-[#CBD5E1] dark:border-white/10 shadow-xs cursor-pointer active:scale-95 transition-transform"
+          title={darkMode ? "Light Mode" : "Dark Mode"}
+          className="p-2 rounded-lg text-[#71717A] hover:text-[#09090B] dark:text-[#9CA3AF] dark:hover:text-white hover:bg-[#F4F4F5] dark:hover:bg-white/[0.06] cursor-pointer transition-colors"
         >
           {darkMode ? (
-            <Sun className="w-4 h-4 text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.5)] transition-all" />
+            <Sun className="w-4 h-4 text-amber-400" />
           ) : (
-            <Moon className="w-4 h-4 text-slate-600 transition-all" />
+            <Moon className="w-4 h-4" />
           )}
         </button>
 
@@ -81,40 +73,40 @@ export default function Header() {
             onClick={() => setNotifOpen((prev) => !prev)}
             aria-label={`Notifications (${notifications.length})`}
             aria-expanded={notifOpen}
-            className="p-2 relative rounded-xl text-[#64748B] dark:text-[#8D9CB8] hover:bg-[#F1F5F9] dark:hover:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] transition-colors cursor-pointer"
+            className="p-2 relative rounded-lg text-[#71717A] hover:text-[#09090B] dark:text-[#9CA3AF] dark:hover:text-white hover:bg-[#F4F4F5] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
             <Bell className="w-4 h-4" />
             {notifications.length > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-brand-500 rounded-full"></span>
+              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-brand-500 rounded-full"></span>
             )}
           </button>
 
           {notifOpen && (
-            <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#0E172E] border border-[#CBD5E1] dark:border-[#1E2C52] rounded-2xl shadow-xl z-50 p-3 space-y-2">
-              <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0] dark:border-[#1E2C52]">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#64748B] dark:text-[#8D9CB8]">
-                  Activity Notices
+            <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#12151D] border border-[#E4E4E7] dark:border-white/10 rounded-xl shadow-xl z-50 p-3 space-y-2">
+              <div className="flex items-center justify-between pb-2 border-b border-[#E4E4E7] dark:border-white/[0.08]">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
+                  Notices
                 </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#F4F4F5] dark:bg-white/[0.06] text-[#52525B] dark:text-[#D4D4D8]">
                   {notifications.length}
                 </span>
               </div>
               {notifications.length === 0 ? (
-                <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] py-3 text-center">
-                  No recent alerts
+                <p className="text-xs text-[#71717A] py-3 text-center">
+                  No notices
                 </p>
               ) : (
                 <div className="space-y-1.5 max-h-60 overflow-y-auto">
                   {notifications.map((n) => (
                     <div
                       key={n.id}
-                      className="p-2 rounded-xl bg-[#F8FAFC] dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] flex items-start justify-between gap-2 text-[11px]"
+                      className="p-2 rounded-lg bg-[#F8F9FB] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.06] flex items-start justify-between gap-2 text-[11px]"
                     >
-                      <span className="text-[#1C2434] dark:text-slate-200">{n.message}</span>
+                      <span className="text-[#09090B] dark:text-slate-200">{n.message}</span>
                       <button
                         type="button"
                         onClick={() => dismissNotification(n.id)}
-                        className="text-slate-400 hover:text-slate-600 dark:hover:text-white px-1 cursor-pointer"
+                        className="text-[#71717A] hover:text-[#09090B] dark:hover:text-white px-1 cursor-pointer"
                         aria-label="Dismiss notice"
                       >
                         ✕
@@ -127,22 +119,16 @@ export default function Header() {
           )}
         </div>
 
-        <div className="h-6 w-px bg-[#E2E8F0] dark:bg-[#1E2C52]"></div>
+        <div className="h-5 w-px bg-[#E4E4E7] dark:bg-white/[0.08] mx-1"></div>
 
-        {/* User Profile matching default user figure */}
-        <div className="flex items-center gap-2.5 pl-1 cursor-pointer group">
-          <div className="w-9 h-9 rounded-full bg-[#F1F5F9] dark:bg-[#0F1832] border border-[#CBD5E1] dark:border-[#1E2C52] group-hover:border-brand-500 flex items-center justify-center text-[#64748B] dark:text-[#8D9CB8] group-hover:text-brand-500 transition-colors">
-            <User className="w-4 h-4" />
+        {/* User Profile */}
+        <div className="flex items-center gap-2 pl-1">
+          <div className="w-7 h-7 rounded-full bg-[#F4F4F5] dark:bg-white/[0.08] border border-[#E4E4E7] dark:border-white/10 flex items-center justify-center text-[#52525B] dark:text-[#D4D4D8]">
+            <User className="w-3.5 h-3.5" />
           </div>
-          <div className="hidden xl:block text-left">
-            <p className="text-xs font-semibold text-[#1C2434] dark:text-white leading-tight">
-              Sanjay
-            </p>
-            <p className="text-[10px] text-[#64748B] dark:text-[#8D9CB8]">
-              Lead Architect
-            </p>
-          </div>
-          <ChevronDown className="w-3.5 h-3.5 text-[#94A3B8] dark:text-[#62718E] hidden xl:block" />
+          <span className="hidden xl:block text-xs font-medium text-[#09090B] dark:text-white">
+            Sanjay
+          </span>
         </div>
       </div>
     </header>

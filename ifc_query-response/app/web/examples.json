@@ -1,0 +1,20 @@
+[
+  "How many walls are there in total?",
+  "How many columns are in the model?",
+  "How many beams are there?",
+  "How many doors are in the model?",
+  "How many windows are there?",
+  "How many slabs are there?",
+  "How many footings are there?",
+  "How many building storeys are there?",
+  "Which IFC schema family does this file use?",
+  "Are there any duplicate GlobalIds?",
+  "How many spaces are defined in the model?",
+  "How many IfcTask records are in this file?",
+  "What is the total wall area using NetSideArea, in square metres?",
+  "What is the total slab area using NetArea, in square metres?",
+  "What is the sum of the recorded NetVolume values for all walls, in cubic metres?",
+  "What is the combined net volume of all footings in cubic metres?",
+  "How many doors and windows are there combined? Give one total.",
+  "What is the recorded net volume of all beams, and how many beams are missing that value?"
+]

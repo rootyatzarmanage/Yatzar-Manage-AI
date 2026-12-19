@@ -1,0 +1,21 @@
+name: Full stack smoke test
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GIT_PYTHON_REFRESH: quiet
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install uv==0.13.16
+      - run: python desk.py setup
+      - run: python desk.py test
+      - run: .vendor/CastorIQ/.venv/bin/python scripts/smoke.py
+      - if: always()
+        run: docker compose down

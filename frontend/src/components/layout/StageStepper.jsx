@@ -11,8 +11,7 @@ import {
   Layers,
   Lock,
   Loader2,
-  AlertTriangle,
-  MinusCircle
+  AlertTriangle
 } from 'lucide-react';
 
 const SINGLE_STAGES = [
@@ -67,38 +66,16 @@ export default function StageStepper() {
     return demoSteps;
   }, [isAutomatedView, currentStage, isProductAutomatedRunning, currentAutoStep, prodModelUrl, prodDirectModelUrl]);
 
-  const getStatusBadge = (status) => {
-    switch (status) {
-      case 'COMPLETED':
-        return { text: 'Done', color: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800' };
-      case 'RUNNING':
-        return { text: 'Running', color: 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800 animate-pulse' };
-      case 'FAILED':
-        return { text: 'Failed', color: 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800' };
-      case 'BYPASSED':
-        return { text: 'Bypassed', color: 'text-slate-400 dark:text-slate-500 bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800' };
-      case 'LOCKED':
-        return { text: 'Locked', color: 'text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700' };
-      case 'READY':
-      default:
-        return { text: 'Ready', color: 'text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-950/40 border-brand-200 dark:border-brand-800' };
-    }
-  };
-
   return (
-    <div className="bg-white dark:bg-[#0E172E] border-b border-[#E2E8F0] dark:border-[#1E2C52] px-4 md:px-6 py-2.5 transition-colors">
-      <div className="flex items-center justify-between max-w-6xl mx-auto gap-3 flex-wrap">
-        <div className="flex items-center overflow-x-auto gap-1 flex-1 min-w-0">
+    <div className="bg-white dark:bg-[#0E1016] border-b border-[#E4E4E7] dark:border-white/[0.08] px-4 md:px-6 py-2 transition-colors">
+      <div className="flex items-center justify-between max-w-6xl mx-auto gap-3">
+        <nav className="flex items-center overflow-x-auto gap-1 flex-1 min-w-0">
           {visibleStages.map((stage, idx) => {
             const Icon = stage.icon;
             const isActive = currentStage === stage.id;
             const stateInfo = stage.id === 6
               ? {
-                  status: isProductAutomatedRunning
-                    ? 'RUNNING'
-                    : (activeProduct?.automatedResults?.wf4?.status === 'COMPLETED' || activeProduct?.automatedResults?.wf3?.status === 'COMPLETED' || activeProduct?.automatedResults?.wf2?.status === 'COMPLETED' || activeProduct?.automatedResults?.wf1?.status === 'COMPLETED')
-                    ? 'READY'
-                    : 'READY',
+                  status: isProductAutomatedRunning ? 'RUNNING' : 'READY',
                   canAccess: true,
                   reason: stage.desc,
                 }
@@ -107,8 +84,6 @@ export default function StageStepper() {
             const isCompleted = stateInfo.status === 'COMPLETED';
             const isRunning = stateInfo.status === 'RUNNING';
             const isFailed = stateInfo.status === 'FAILED';
-            const isBypassed = stateInfo.status === 'BYPASSED';
-            const badge = getStatusBadge(stateInfo.status);
 
             return (
               <React.Fragment key={stage.id}>
@@ -117,91 +92,57 @@ export default function StageStepper() {
                   disabled={isLocked}
                   onClick={() => !isLocked && setCurrentStage(stage.id)}
                   title={stateInfo.reason || stage.desc}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all group whitespace-nowrap relative ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                     isActive
-                      ? 'bg-brand-50 dark:bg-brand-500/15 text-brand-600 dark:text-brand-400 border border-brand-200 dark:border-brand-500/30 shadow-xs ring-1 ring-brand-500/20'
+                      ? 'bg-[#F4F4F5] dark:bg-white/[0.08] text-[#09090B] dark:text-white'
                       : isLocked
-                      ? 'text-slate-400 dark:text-slate-600 opacity-60 cursor-not-allowed hover:bg-transparent'
-                      : isCompleted
-                      ? 'text-emerald-700 dark:text-emerald-400 hover:bg-[#F8FAFC] dark:hover:bg-[#131E3D] cursor-pointer'
-                      : 'text-[#64748B] dark:text-[#8D9CB8] hover:bg-[#F8FAFC] dark:hover:bg-[#131E3D] cursor-pointer'
+                      ? 'text-[#A1A1AA] dark:text-zinc-600 opacity-60 cursor-not-allowed'
+                      : 'text-[#71717A] dark:text-[#9CA3AF] hover:text-[#09090B] dark:hover:text-white hover:bg-[#F8F9FB] dark:hover:bg-white/[0.04] cursor-pointer'
                   }`}
                 >
-                  <div
-                    className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors flex-shrink-0 ${
-                      isActive
-                        ? 'bg-brand-500 text-white'
-                        : isRunning
-                        ? 'bg-blue-500 text-white animate-spin'
-                        : isFailed
-                        ? 'bg-rose-500 text-white'
-                        : isCompleted
-                        ? 'bg-emerald-500 text-white'
-                        : isLocked
-                        ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-600'
-                        : isBypassed
-                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-400'
-                        : 'bg-[#F1F5F9] dark:bg-[#0F1832] text-[#64748B] dark:text-[#8D9CB8]'
-                    }`}
-                  >
-                    {isRunning ? (
-                      <Loader2 className="w-3.5 h-3.5" />
-                    ) : isFailed ? (
-                      <AlertTriangle className="w-3.5 h-3.5" />
-                    ) : isCompleted ? (
-                      <CheckCircle className="w-3.5 h-3.5 stroke-[2.5]" />
-                    ) : isLocked ? (
-                      <Lock className="w-3 h-3" />
-                    ) : isBypassed ? (
-                      <MinusCircle className="w-3.5 h-3.5" />
-                    ) : (
-                      <Icon className="w-3.5 h-3.5" />
-                    )}
-                  </div>
-
-                  <div className="text-left">
-                    <div className="font-semibold flex items-center gap-1.5 leading-none">
-                      <span>{stage.label}</span>
-                      <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded border ${badge.color}`}>
-                        {badge.text}
-                      </span>
-                      {isActive && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-ping"></span>
-                      )}
-                    </div>
-                    <p className="text-[10px] text-slate-400 dark:text-slate-500 font-normal leading-tight mt-0.5 truncate max-w-[140px]">
-                      {stateInfo.reason ? stateInfo.reason.replace('Locked: ', '') : stage.desc}
-                    </p>
-                  </div>
+                  {isRunning ? (
+                    <Loader2 className="w-3.5 h-3.5 text-brand-500 animate-spin flex-shrink-0" />
+                  ) : isFailed ? (
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-500 flex-shrink-0" />
+                  ) : isCompleted ? (
+                    <CheckCircle className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+                  ) : isLocked ? (
+                    <Lock className="w-3 h-3 flex-shrink-0" />
+                  ) : (
+                    <Icon className={`w-3.5 h-3.5 flex-shrink-0 ${isActive ? 'text-brand-500 dark:text-brand-400' : ''}`} />
+                  )}
+                  <span>{stage.label}</span>
                 </button>
 
                 {idx < visibleStages.length - 1 && (
-                  <ChevronRight className="w-3.5 h-3.5 text-[#CBD5E1] dark:text-[#1E2C52] flex-shrink-0 mx-0.5" />
+                  <ChevronRight className="w-3.5 h-3.5 text-[#D4D4D8] dark:text-zinc-700 flex-shrink-0" />
                 )}
               </React.Fragment>
             );
           })}
-        </div>
+        </nav>
 
-        {/* Mode Quick-Switch Pill so active mode is always uncluttered and reachable */}
-        <button
-          type="button"
-          data-testid="stepper-mode-toggle"
-          onClick={() => {
-            if (isAutomatedView) {
-              setPipelineMode('single');
-              if (currentStage === 6) setCurrentStage(0);
-            } else {
-              setPipelineMode('automated');
-              if (currentStage !== 0) setCurrentStage(6);
-            }
-          }}
-          className="px-3 py-1.5 rounded-xl text-[11px] font-bold border border-[#CBD5E1] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#131E3D] text-[#334155] dark:text-[#CBD5E1] hover:border-brand-500 hover:text-brand-600 dark:hover:text-brand-400 transition-colors flex items-center gap-1.5 flex-shrink-0 cursor-pointer"
-          title={isAutomatedView ? 'Switch to custom Single-Workflow pipeline' : 'Switch to streamlined 4-Workflow Demo view'}
-        >
-          <Sparkles className="w-3.5 h-3.5 text-brand-500" />
-          <span>{isAutomatedView ? 'Single Pipeline' : '4-Workflow Demo →'}</span>
-        </button>
+        {/* Minimal Segmented View Toggle */}
+        <div className="flex items-center p-0.5 rounded-lg bg-[#F4F4F5] dark:bg-white/[0.06] border border-[#E4E4E7] dark:border-white/[0.08] flex-shrink-0">
+          <button
+            type="button"
+            data-testid="stepper-mode-toggle"
+            onClick={() => {
+              if (isAutomatedView) {
+                setPipelineMode('single');
+                if (currentStage === 6) setCurrentStage(0);
+              } else {
+                setPipelineMode('automated');
+                if (currentStage !== 0) setCurrentStage(6);
+              }
+            }}
+            className="px-2.5 py-1 rounded-md text-[11px] font-medium text-[#09090B] dark:text-white hover:bg-white dark:hover:bg-white/[0.08] transition-colors flex items-center gap-1.5 cursor-pointer"
+            title={isAutomatedView ? 'Switch to step-by-step Single Pipeline' : 'Switch to 5-Workflow Demo view'}
+          >
+            <Sparkles className="w-3 h-3 text-brand-500" />
+            <span>{isAutomatedView ? 'Single Pipeline' : 'All Workflows'}</span>
+          </button>
+        </div>
       </div>
     </div>
   );

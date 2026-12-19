@@ -211,38 +211,25 @@ export default function Approval3DStage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-5">
-      {/* 1. Header Banner */}
-      <div className={`tailadmin-card p-5 border shadow-xs flex flex-wrap items-center justify-between gap-4 ${
-        isValid 
-          ? 'bg-gradient-to-r from-emerald-50 via-white to-brand-50/40 dark:from-[#131E3D] dark:via-[#0F1A34] dark:to-emerald-950/20 border-emerald-200 dark:border-[#1E2C52]' 
-          : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/60'
-      }`}>
+    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-4">
+      {/* 1. Minimalist Validation Header */}
+      <div className="tailadmin-card px-5 py-4 bg-white dark:bg-[#12151D] flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shadow-md ${
-            isValid ? 'bg-emerald-500 text-white shadow-emerald-500/30' : 'bg-rose-500 text-white shadow-rose-500/30'
+          <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${
+            isValid ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
           }`}>
-            {isValid ? <ShieldCheck className="w-6 h-6" /> : <AlertCircle className="w-6 h-6" />}
+            {isValid ? <ShieldCheck className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold text-[#1C2434] dark:text-white">
-                {validating ? 'Validating 3D Mesh Asset...' : isValid ? '3D Approval: PASSED' : '3D Approval: FAILED'}
+              <h2 className="text-sm font-semibold text-[#09090B] dark:text-white">
+                {validating ? 'Validating 3D Mesh...' : isValid ? '3D Approval Passed' : '3D Approval Failed'}
               </h2>
-              {isValid && (
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                  MODEL READY
-                </span>
-              )}
+              <span className="text-[11px] font-mono text-[#71717A]">{activeProduct.modelUrl.split('/').pop()}</span>
             </div>
-            <p className="text-xs text-[#64748B] dark:text-[#8D9CB8]">
-              {isValid 
-                ? 'Automated sanity checks confirmed: GLB file exists on disk and passed structural mesh validation.'
-                : validationResult?.error || 'Generated asset failed validation sanity checks.'}
-            </p>
             {qaWarnings.length > 0 && (
-              <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
-                QA Notice: {qaWarnings[0]}
+              <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
+                {qaWarnings[0]}
               </p>
             )}
           </div>
@@ -252,110 +239,70 @@ export default function Approval3DStage() {
           <div className="flex items-center gap-2">
             <button
               onClick={handleDownloadReport}
-              className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-brand-600 dark:text-brand-300 bg-brand-50 dark:bg-brand-950/50 hover:bg-brand-100 dark:hover:bg-brand-900/60 border border-brand-200 dark:border-brand-800 rounded-xl shadow-xs transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-              title="Download comprehensive pipeline audit report with all details, metrics, and output pictures"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#09090B] dark:text-zinc-200 bg-white dark:bg-[#161922] hover:bg-[#F4F4F5] dark:hover:bg-white/[0.06] border border-[#E4E4E7] dark:border-white/[0.1] rounded-lg transition-colors cursor-pointer"
             >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Download Pipeline Report</span>
+              <FileText className="w-3.5 h-3.5 text-[#71717A]" />
+              <span>Report</span>
             </button>
 
             <button
               onClick={() => handleDownloadGLB(false)}
-              className="flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white dark:text-[#09090B] bg-[#09090B] hover:bg-[#27272A] dark:bg-white dark:hover:bg-[#E4E4E7] rounded-lg transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download Final .GLB</span>
+              <span>Download .GLB</span>
             </button>
             {rawUrl && (
               <button
                 onClick={() => handleDownloadGLB(true)}
-                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 border border-amber-200 dark:border-amber-800 rounded-xl cursor-pointer"
-                title="Download pre-cleanup raw GLB output"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#71717A] hover:text-[#09090B] dark:hover:text-white border border-[#E4E4E7] dark:border-white/[0.1] rounded-lg cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" />
                 <span>Raw .GLB</span>
               </button>
             )}
           </div>
         )}
-
-        {/* Predecessor Output Consumption Badge */}
-        <div className="w-full mt-3 pt-3 border-t border-[#E2E8F0] dark:border-[#1E2C52] flex items-center gap-2 text-xs text-brand-600 dark:text-brand-400">
-          <span className="font-semibold text-[#1C2434] dark:text-white">Consuming Predecessor Output:</span>
-          <span className="px-2 py-0.5 rounded bg-brand-50 dark:bg-brand-950/40 border border-brand-200 dark:border-brand-800 font-mono text-[11px]">
-            Stage 3 3D Model: {activeProduct.modelUrl.split('/').pop()}
-          </span>
-        </div>
       </div>
 
-      {/* 2. Validation Checklist Scorecard */}
-      <div className="tailadmin-card p-6 bg-white dark:bg-[#131E3D]">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[#1C2434] dark:text-white mb-4">
-          Automated 3D Asset Validation Checklist
-        </h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-          <div className="p-3.5 rounded-2xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
+      {/* 2. Essential Validation Metrics */}
+      <div className="tailadmin-card p-4 bg-white dark:bg-[#12151D] space-y-3">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-[#F8F9FB] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.06]">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-[#64748B] dark:text-[#8D9CB8] font-medium text-[11px]">Generation Check</span>
-              {checks.generation_completed ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-              ) : (
-                <XCircle className="w-4 h-4 text-rose-500" />
-              )}
+              <span className="text-[#71717A] text-[11px]">Generation</span>
+              {checks.generation_completed ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-rose-500" />}
             </div>
-            <span className="font-bold text-[#1C2434] dark:text-white">
-              {checks.generation_completed ? 'Model Generated' : 'Not Generated'}
-            </span>
+            <span className="font-semibold text-[#09090B] dark:text-white">{checks.generation_completed ? 'Generated' : 'Missing'}</span>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
+          <div className="p-3 rounded-lg bg-[#F8F9FB] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.06]">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-[#64748B] dark:text-[#8D9CB8] font-medium text-[11px]">Asset Availability</span>
-              {checks.asset_exists ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-              ) : (
-                <XCircle className="w-4 h-4 text-rose-500" />
-              )}
+              <span className="text-[#71717A] text-[11px]">Asset File</span>
+              {checks.asset_exists ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-rose-500" />}
             </div>
-            <span className="font-bold text-[#1C2434] dark:text-white">
-              {checks.asset_exists ? 'Asset Available' : 'Missing Asset'}
-            </span>
+            <span className="font-semibold text-[#09090B] dark:text-white">{checks.asset_exists ? 'Available' : 'Missing'}</span>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
+          <div className="p-3 rounded-lg bg-[#F8F9FB] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.06]">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-[#64748B] dark:text-[#8D9CB8] font-medium text-[11px]">Viewer Readability</span>
-              {checks.asset_readable ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-              ) : (
-                <XCircle className="w-4 h-4 text-rose-500" />
-              )}
+              <span className="text-[#71717A] text-[11px]">Viewer Load</span>
+              {checks.asset_readable ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-rose-500" />}
             </div>
-            <span className="font-bold text-[#1C2434] dark:text-white">
-              {checks.asset_readable ? 'Asset Loadable' : 'Unreadable'}
-            </span>
+            <span className="font-semibold text-[#09090B] dark:text-white">{checks.asset_readable ? 'Loadable' : 'Unreadable'}</span>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
+          <div className="p-3 rounded-lg bg-[#F8F9FB] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.06]">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-[#64748B] dark:text-[#8D9CB8] font-medium text-[11px]">Mesh Geometry</span>
-              {checks.watertight ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-              ) : (
-                <XCircle className="w-4 h-4 text-amber-500" />
-              )}
+              <span className="text-[#71717A] text-[11px]">Manifold</span>
+              {checks.watertight ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-amber-500" />}
             </div>
-            <span className="font-bold text-[#1C2434] dark:text-white">
-              {checks.watertight === true ? 'Watertight Manifold' : checks.watertight === false ? 'Non-watertight' : 'Unverified'}
-            </span>
-            <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] block mt-0.5">
-              Euler χ = {checks.euler_characteristic ?? 'N/A'}
+            <span className="font-semibold text-[#09090B] dark:text-white">
+              {checks.watertight === true ? 'Watertight' : checks.watertight === false ? 'Open Boundaries' : 'Unverified'}
             </span>
           </div>
         </div>
 
-        {/* CR2 6-Axis Quality & Lineage Telemetry (No Fabricated Percentages) */}
+        {/* Collapsible Technical Lineage Details */}
         {(() => {
           const qaAxes = normalizedValidation?.quality_axes || null;
           const topo = qaAxes?.topological_quality || {};
@@ -363,50 +310,34 @@ export default function Approval3DStage() {
           const geom = qaAxes?.geometric_validity || {};
           const rawComps = topo.raw_indexed_components ?? normalizedValidation?.raw_indexed_components ?? activeProduct?.meshStats?.raw_indexed_components;
           const geomComps = topo.geometric_components ?? normalizedValidation?.geometric_components ?? activeProduct?.meshStats?.geometric_components ?? activeProduct?.meshStats?.components;
-          const faceRatio = topo.largest_component_face_ratio ?? normalizedValidation?.largest_component_face_ratio;
-          const areaRatio = topo.largest_component_area_ratio ?? normalizedValidation?.largest_component_area_ratio;
 
           return (
-            <div className="mt-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E2C52] space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
-                <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
-                  <span className="text-[#64748B] dark:text-[#8D9CB8] font-semibold block">Topology &amp; UV Splits (CR2)</span>
-                  <span className="font-mono font-bold text-[#1C2434] dark:text-white block mt-0.5">
-                    {geomComps != null ? `${geomComps} geom shell(s)` : 'Unmeasured'}
-                    {rawComps != null && rawComps !== geomComps ? ` • ${rawComps} raw indexed` : ''}
-                  </span>
-                  {faceRatio != null && (
-                    <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] block mt-0.5">
-                      Largest shell: {Math.round(Number(faceRatio) * 100)}% faces
-                      {areaRatio != null ? ` / ${Math.round(Number(areaRatio) * 100)}% area` : ''}
-                    </span>
-                  )}
-                </div>
-
-                <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
-                  <span className="text-[#64748B] dark:text-[#8D9CB8] font-semibold block">Texture &amp; Winding Gate</span>
-                  <span className="font-bold text-[#1C2434] dark:text-white block mt-0.5">
-                    {tex.has_uvs === false ? 'Missing UVs' : `${tex.texture_count ?? 0} Texture(s)`} •{' '}
-                    {geom.is_winding_consistent === false ? 'Inconsistent Winding' : 'Winding OK'}
-                  </span>
-                  <span className="text-[10px] text-[#64748B] dark:text-[#8D9CB8] block mt-0.5">
-                    Visual Fidelity: {qaAxes?.visual_fidelity?.evaluated ? 'Evaluated' : 'Not auto-evaluated'}
+            <details className="text-xs">
+              <summary className="cursor-pointer text-[11px] font-medium text-[#71717A] hover:text-[#09090B] dark:hover:text-white">
+                Technical Mesh Details (Euler χ = {checks.euler_characteristic ?? 'N/A'})
+              </summary>
+              <div className="mt-2.5 grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[11px]">
+                <div className="p-2.5 rounded-lg bg-[#F8F9FB] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.06]">
+                  <span className="text-[#71717A] block">Topology</span>
+                  <span className="font-mono font-medium text-[#09090B] dark:text-white">
+                    {geomComps != null ? `${geomComps} shells` : 'Unmeasured'}
+                    {rawComps != null && rawComps !== geomComps ? ` · ${rawComps} raw` : ''}
                   </span>
                 </div>
-
-                <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
-                  <span className="text-[#64748B] dark:text-[#8D9CB8] font-semibold block">Production Suitability &amp; Lineage</span>
-                  <span className="font-mono font-bold text-[#1C2434] dark:text-white block mt-0.5">
-                    {qaAxes?.production_suitability || 'pending_review'}
+                <div className="p-2.5 rounded-lg bg-[#F8F9FB] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.06]">
+                  <span className="text-[#71717A] block">Textures &amp; Winding</span>
+                  <span className="font-medium text-[#09090B] dark:text-white">
+                    {tex.has_uvs === false ? 'Missing UVs' : `${tex.texture_count ?? 0} tex`} · {geom.is_winding_consistent === false ? 'Inconsistent' : 'OK'}
                   </span>
-                  {artifactLineage.cleanedSha256 && (
-                    <span className="text-[10px] font-mono text-[#64748B] dark:text-[#8D9CB8] block mt-0.5 truncate" title={artifactLineage.cleanedSha256}>
-                      SHA-256: {artifactLineage.cleanedSha256.slice(0, 16)}…
-                    </span>
-                  )}
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#F8F9FB] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.06]">
+                  <span className="text-[#71717A] block">Artifact Hash</span>
+                  <span className="font-mono text-[#09090B] dark:text-white truncate block">
+                    {artifactLineage.cleanedSha256 ? artifactLineage.cleanedSha256.slice(0, 16) : qaAxes?.production_suitability || 'pending'}
+                  </span>
                 </div>
               </div>
-            </div>
+            </details>
           );
         })()}
       </div>

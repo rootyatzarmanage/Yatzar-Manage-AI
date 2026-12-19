@@ -22,7 +22,6 @@ import {
   Box,
   Check,
   Image as ImageIcon,
-  Cpu,
   XCircle,
   ChevronDown,
   ChevronUp,
@@ -554,48 +553,30 @@ export default function ImageApprovalStage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-6">
+    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-4">
       
-      {/* 1. Header Card with Active Pipeline Mode */}
-      <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border border-brand-500/20 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-brand-50 text-brand-600 dark:bg-brand-950/60 dark:text-brand-400 border border-brand-200 dark:border-brand-800">
-                Phase 3: Image Review &amp; Synthesis
-              </span>
-              <h1 className="text-base font-bold text-[#1C2434] dark:text-white">
-                Reference Review &amp; Novel Viewpoint Synthesis
-              </h1>
-            </div>
-            <p className="text-xs text-[#64748B] dark:text-[#8D9CB8]">
-              Inspect authentic reference photographs and synthesize orthogonal viewpoints using Zero123++ diffusion conditioning.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {(candidatePool.length > 0 || (activeProduct?.rejectedImages?.length || 0) > 0 || activeResearchJob) && (
-              <button
-                type="button"
-                onClick={() => setShowResearchModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-xs font-semibold border border-amber-200 dark:border-amber-800 cursor-pointer transition-colors"
-              >
-                <Search className="w-3.5 h-3.5" />
-                <span>View Research Results</span>
-              </button>
-            )}
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 text-xs font-semibold border border-purple-200 dark:border-purple-800">
-              <Cpu className="w-3.5 h-3.5" /> Zero123++ (CUDA Ready)
-            </span>
-          </div>
+      {/* 1. Minimalist Workspace Header */}
+      <div className="tailadmin-card px-5 py-3.5 bg-white dark:bg-[#12151D] flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-sm font-semibold text-[#09090B] dark:text-white">
+            Image Approval &amp; View Synthesis
+          </h1>
+          <p className="text-[11px] font-mono text-[#71717A] dark:text-[#9CA3AF]">
+            {isDirectMode ? 'Direct Seed Input' : `${candidatePool.length} verified candidate(s)`} · Zero123++
+          </p>
         </div>
 
-        {/* Predecessor Output Consumption Badge */}
-        <div className="mt-3 pt-3 border-t border-[#E2E8F0] dark:border-[#1E2C52] flex items-center gap-2 text-xs text-brand-600 dark:text-brand-400">
-          <span className="font-semibold text-[#1C2434] dark:text-white">Consuming Predecessor Output:</span>
-          <span className="px-2 py-0.5 rounded bg-brand-50 dark:bg-brand-950/40 border border-brand-200 dark:border-brand-800 font-mono text-[11px]">
-            {isDirectMode ? `Stage 0 (Direct Input Image: ${activeProduct.thumbnail ? 'Uploaded' : 'Seed'})` : `Stage 1 Research (${candidatePool.length} verified candidates)`}
-          </span>
+        <div className="flex items-center gap-2">
+          {(candidatePool.length > 0 || (activeProduct?.rejectedImages?.length || 0) > 0 || activeResearchJob) && (
+            <button
+              type="button"
+              onClick={() => setShowResearchModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
+            >
+              <Search className="w-3.5 h-3.5 text-[#71717A]" />
+              <span>Research Results</span>
+            </button>
+          )}
         </div>
       </div>
 

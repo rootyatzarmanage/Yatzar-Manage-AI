@@ -22,7 +22,6 @@ import {
   CheckCircle2,
   ArrowLeft,
   ArrowRight,
-  Cpu,
   ShieldCheck,
   Clock,
   AlertCircle,
@@ -288,56 +287,31 @@ export default function Generate3DStage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-5">
-      {/* 1. Top Header Card */}
-      <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border-brand-500/20 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider border ${
-                isMultiView
-                  ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30'
-                  : 'bg-brand-50 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 border-brand-200 dark:border-brand-500/30'
-              }`}>
-                Phase 4: 3D Generate
-              </span>
-              <h1 className="text-base font-bold text-[#1C2434] dark:text-white">
-                {isMultiView ? 'Multi-View Pixal3D Neural Reconstruction' : 'Pixal3D Pixel-Aligned Neural 3D Reconstruction'}
-              </h1>
-            </div>
-            <p className="text-xs text-[#64748B] dark:text-[#8D9CB8]">
-              {isMultiView
-                ? `Direct Posed Multi-View Pixal3D (${verifiedViews.length} Approved Views • 4-Stage DiT + NAF 1024 + 2048px PBR UVs • ${executionDeviceLabel})`
-                : `Serialized single-slot execution queue (${executionDeviceLabel}). 1536 HR Shape Cascade + 1024 Texture Model + 2048px PBR Texture Baking.`}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {((activeProduct?.verifiedImages?.length || 0) > 0 || (activeProduct?.scrapedImages?.length || 0) > 0 || (activeProduct?.rejectedImages?.length || 0) > 0 || activeResearchJob) && (
-              <button
-                type="button"
-                onClick={() => setShowResearchModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold border border-emerald-200 dark:border-emerald-800 cursor-pointer transition-colors"
-              >
-                <Search className="w-3.5 h-3.5" />
-                <span>View Research Results</span>
-              </button>
-            )}
-            <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border ${
-              isMultiView
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                : 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800'
-            }`}>
-              <Cpu className="w-3.5 h-3.5" /> Engine: {isMultiView ? 'Multi-View Pixal3D (TencentARC)' : 'Pixal3D (TencentARC)'}
-            </span>
-          </div>
+    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-4">
+      {/* 1. Minimal Workspace Header */}
+      <div className="tailadmin-card px-5 py-3.5 bg-white dark:bg-[#12151D] flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-sm font-semibold text-[#09090B] dark:text-white">
+            {isMultiView ? 'Multi-View 3D Reconstruction' : '3D Reconstruction'}
+          </h1>
+          <p className="text-[11px] font-mono text-[#71717A] dark:text-[#9CA3AF]">
+            {isMultiView ? `Pixal3D-MV · ${verifiedViews.length} views` : 'Pixal3D · Single-View'} · {executionDeviceLabel}
+          </p>
         </div>
 
-        {/* Predecessor Output Consumption Badge */}
-        <div className="mt-3 pt-3 border-t border-[#E2E8F0] dark:border-[#1E2C52] flex flex-wrap items-center gap-2 text-xs text-brand-600 dark:text-brand-400">
-          <span className="font-semibold text-[#1C2434] dark:text-white">Consuming Predecessor Output:</span>
-          <span className="px-2 py-0.5 rounded bg-brand-50 dark:bg-brand-950/40 border border-brand-200 dark:border-brand-800 font-mono text-[11px]">
-            ID: {selectedRef.id || 'seed'} • View: {selectedRef.verified_viewpoint || selectedRef.view || selectedRef.angle || 'UNKNOWN'} • Source: {activeProduct?.selection_source || selectedRef.selection_source || 'ai_recommended'} {isMultiView ? `(+ ${verifiedViews.length} Multi-View refs)` : '(Single-View)'}
+        <div className="flex flex-wrap items-center gap-2">
+          {((activeProduct?.verifiedImages?.length || 0) > 0 || (activeProduct?.scrapedImages?.length || 0) > 0 || (activeProduct?.rejectedImages?.length || 0) > 0 || activeResearchJob) && (
+            <button
+              type="button"
+              onClick={() => setShowResearchModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
+            >
+              <Search className="w-3.5 h-3.5 text-[#71717A]" />
+              <span>Research Results</span>
+            </button>
+          )}
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-mono text-[#71717A] bg-[#F4F4F5] dark:bg-white/[0.06]">
+            {selectedRef.verified_viewpoint || selectedRef.view || selectedRef.angle || 'INPUT'}
           </span>
         </div>
       </div>
@@ -442,144 +416,91 @@ export default function Generate3DStage() {
               )}
             </div>
           ) : activeModelUrl ? (
-            /* Model is generated and ready: SUCCESS STATE UI */
-            <div className="space-y-4">
-              {/* Celebratory Success Banner */}
-              <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-500/15 via-emerald-500/5 to-purple-500/10 border border-emerald-500/30 dark:border-emerald-500/40 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in duration-300">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 flex-shrink-0">
-                    <CheckCircle className="w-6 h-6 stroke-[2.5]" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-bold text-emerald-950 dark:text-emerald-100">
-                        3D Reconstruction Complete!
-                      </h3>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-                        Model Ready
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#475569] dark:text-[#94A3B8] mt-0.5">
-                      Synthesized with TencentARC Pixal3D
-                      {activeProduct?.reconstructionDuration ? (
-                        <>
-                          {' in '}
-                          <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                            {activeProduct.reconstructionDuration}
-                          </span>
-                        </>
-                      ) : null}
-                      {(activeProduct?.meshStats?.vertex_count || activeProduct?.meshStats?.vertices) ? (
-                        <>
-                          {' • '}
-                          <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                            {(activeProduct.meshStats.vertex_count || activeProduct.meshStats.vertices).toLocaleString()} Vertices
-                          </span>
-                        </>
-                      ) : null}
-                      {' • 2048px PBR UV Textures'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 self-end sm:self-center">
-                  <button
-                    onClick={handleDownloadReport}
-                    className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-brand-600 dark:text-brand-300 bg-brand-50 dark:bg-brand-950/40 hover:bg-brand-100 dark:hover:bg-brand-900/50 border border-brand-200 dark:border-brand-800 rounded-xl transition-all cursor-pointer"
-                    title="Download pipeline audit report"
-                  >
-                    <FileText className="w-3.5 h-3.5" />
-                    <span>Download Report</span>
-                  </button>
-
-                  <button
-                    onClick={handleProceedToApproval}
-                    className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] rounded-xl shadow-md shadow-emerald-600/25 transition-all cursor-pointer"
-                  >
-                    <span>Proceed to 3D Approval</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
+            /* Model is generated and ready: CLEAN VIEWPORT + FOOTER */
+            <div className="space-y-3">
               {isReferenceChanged && (
-                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between">
-                  <span>
-                    Current model was generated with a prior reference image. Click below to regenerate with the new reference.
-                  </span>
+                <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-700 dark:text-amber-300 flex items-center justify-between gap-2">
+                  <span>Reference updated — regenerate to refresh model.</span>
                   <button
                     onClick={handleGenerateClick}
                     disabled={isBusy}
-                    className="px-3 py-1 rounded-lg bg-amber-200 dark:bg-amber-800 font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-300 cursor-pointer"
+                    className="px-2.5 py-1 rounded-md bg-amber-500 text-white font-medium text-xs cursor-pointer"
                   >
                     Re-generate
                   </button>
                 </div>
               )}
 
-              {/* Three.js CAD Viewport */}
               {rawModelUrl && (
-                <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] text-[11px]">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-[#1C2434] dark:text-white">GLB Artifact Inspector:</span>
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-[#12151D] border border-[#E4E4E7] dark:border-white/[0.08] text-xs">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => setInspectRawGlb(false)}
-                      className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${!inspectRawGlb ? 'bg-brand-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'}`}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer ${!inspectRawGlb ? 'bg-[#09090B] text-white dark:bg-white dark:text-[#09090B]' : 'text-[#71717A] hover:text-[#09090B] dark:hover:text-white'}`}
                     >
-                      Final Cleaned GLB
+                      Cleaned GLB
                     </button>
                     <button
                       type="button"
                       onClick={() => setInspectRawGlb(true)}
-                      className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${inspectRawGlb ? 'bg-amber-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'}`}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer ${inspectRawGlb ? 'bg-[#09090B] text-white dark:bg-white dark:text-[#09090B]' : 'text-[#71717A] hover:text-[#09090B] dark:hover:text-white'}`}
                     >
-                      Raw Uncleaned GLB
+                      Raw GLB
                     </button>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={resolveAssetUrl(rawModelUrl)}
-                      download={sanitizeDownloadFilename(`${activeProduct?.name || 'model'}_raw`, 'glb')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-semibold"
-                    >
-                      <Download className="w-3 h-3" />
-                      <span>Download Raw</span>
-                    </a>
-                  </div>
+                  <a
+                    href={resolveAssetUrl(rawModelUrl)}
+                    download={sanitizeDownloadFilename(`${activeProduct?.name || 'model'}_raw`, 'glb')}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#71717A] hover:text-[#09090B] dark:hover:text-white"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Raw</span>
+                  </a>
                 </div>
               )}
 
-              <div className="rounded-2xl overflow-hidden border border-[#CBD5E1] dark:border-[#1E2C52] shadow-sm">
+              <div className="rounded-xl overflow-hidden border border-[#E4E4E7] dark:border-white/[0.08]">
                 <ThreeCADViewer
                   modelUrl={viewedModelUrl}
-                  productName={`${activeProduct?.name || '3D Product Model'}${inspectRawGlb && rawModelUrl ? ' (Raw Uncleaned)' : ''}`}
+                  productName={`${activeProduct?.name || '3D Product Model'}${inspectRawGlb && rawModelUrl ? ' (Raw)' : ''}`}
                   meshStats={activeProduct?.meshStats}
                 />
               </div>
 
-              {/* Quick Actions Strip */}
-              <div className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] text-xs">
-                <div className="flex items-center gap-2 text-[#64748B] dark:text-[#8D9CB8]">
-                  <Sparkles className="w-4 h-4 text-emerald-500" />
-                  <span>Interactive 3D viewport: click & drag to rotate, right-click to pan, scroll to zoom.</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-xl bg-white dark:bg-[#12151D] border border-[#E4E4E7] dark:border-white/[0.08] text-xs">
+                <div className="flex items-center gap-2 text-[#71717A] dark:text-[#9CA3AF]">
+                  <CheckCircle className="w-4 h-4 text-emerald-500" />
+                  <span>
+                    Ready
+                    {activeProduct?.reconstructionDuration ? ` · ${activeProduct.reconstructionDuration}` : ''}
+                    {(activeProduct?.meshStats?.vertex_count || activeProduct?.meshStats?.vertices)
+                      ? ` · ${(activeProduct.meshStats.vertex_count || activeProduct.meshStats.vertices).toLocaleString()} verts`
+                      : ''}
+                  </span>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={handleGenerateClick}
                     disabled={isBusy}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#CBD5E1] dark:border-[#1E2C52] text-[#64748B] dark:text-[#8D9CB8] hover:text-[#1C2434] dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-white/[0.1] text-[#09090B] dark:text-zinc-200 hover:bg-[#F4F4F5] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
-                    <span>Re-run Generation</span>
+                    <span>Re-run</span>
+                  </button>
+                  <button
+                    onClick={handleDownloadReport}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-white/[0.1] text-[#09090B] dark:text-zinc-200 hover:bg-[#F4F4F5] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <FileText className="w-3 h-3 text-[#71717A]" />
+                    <span>Report</span>
                   </button>
                   <button
                     onClick={handleProceedToApproval}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-semibold text-white shadow-xs transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-[#27272A] dark:bg-white dark:hover:bg-[#E4E4E7] font-medium text-white dark:text-[#09090B] transition-colors cursor-pointer"
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Validate in Phase 5</span>
-                    <ArrowRight className="w-3 h-3" />
+                    <span>Inspect &amp; Approve</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>

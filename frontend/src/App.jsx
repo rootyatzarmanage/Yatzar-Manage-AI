@@ -90,7 +90,7 @@ function MainContent() {
 
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#F1F5F9] dark:bg-[#0B1120] text-[#1C2434] dark:text-white">
+    <div className="flex h-screen overflow-hidden bg-[#F8F9FB] dark:bg-[#090A0F] text-[#09090B] dark:text-[#FAFAFA]">
       {/* Left Sidebar Product Queue */}
       <Sidebar />
 
@@ -99,11 +99,11 @@ function MainContent() {
         {/* Top Header */}
         <Header />
 
-        {/* 5-Stage Stepper Navigation */}
+        {/* Stepper Navigation */}
         <StageStepper />
 
         {/* Scrollable Stage Viewport */}
-        <main className="flex-1 overflow-y-auto bg-[#F8FAFC] dark:bg-[#0B1120] pb-12 transition-colors">
+        <main className="flex-1 overflow-y-auto bg-[#F8F9FB] dark:bg-[#090A0F] pb-12 transition-colors">
           <StageErrorBoundary key={`${activeProduct?.id || 'prod'}-${currentStage}`}>
             {renderStage()}
           </StageErrorBoundary>

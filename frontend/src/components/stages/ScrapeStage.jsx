@@ -23,7 +23,6 @@ import {
   ArrowDown,
   ShieldCheck,
   ShieldAlert,
-  Clock,
   Check,
   Image as ImageIcon,
   ExternalLink,
@@ -1298,135 +1297,81 @@ export default function ScrapeStage() {
         </div>
       )}
 
-      {/* 1. Research Overview & Reconciled Candidate Statistics */}
-      <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border-brand-500/20 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0] dark:border-[#1E2C52]">
+      {/* 1. Research Overview & Compact Stats */}
+      <div className="tailadmin-card px-5 py-4 bg-white dark:bg-[#12151D] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex flex-wrap items-center gap-2 mb-1">
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-brand-50 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 border border-brand-200 dark:border-brand-500/30">
-                Phase 2: Research
-              </span>
-              <h1 className="text-base font-bold text-[#1C2434] dark:text-white">
-                Transparent Reference Discovery &amp; Validation
-              </h1>
-            </div>
-            <p className="text-xs text-[#64748B] dark:text-[#8D9CB8]">
-              Target: <strong className="text-[#1C2434] dark:text-white">{activeProduct?.name || 'Custom Asset'}</strong>
-              {activeProduct?.modelNumber ? ` • Model/SKU: ${activeProduct.modelNumber}` : ''}
-              {activeProduct?.category ? ` • Category: ${activeProduct.category}` : ''}
+            <h1 className="text-sm font-semibold text-[#09090B] dark:text-white">
+              Reference Research · {activeProduct?.name || 'Custom Asset'}
+            </h1>
+            <p className="text-[11px] font-mono text-[#71717A]">
+              {activeProduct?.modelNumber || activeProduct?.id}
+              {activeProduct?.category ? ` · ${activeProduct.category}` : ''}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {isRunning ? (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950/40 border border-brand-200 dark:border-brand-800 text-brand-700 dark:text-brand-300 font-semibold">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-500" />
-                <span>Active Job ({activeResearchJob?.executionTime || '0s'})</span>
-              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-brand-500/10 text-brand-600 dark:text-brand-400 font-medium">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Searching ({activeResearchJob?.executionTime || '0s'})
+              </span>
             ) : isFailed ? (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold">
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
-                <span>Job Failed</span>
-              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 font-medium">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Failed
+              </span>
             ) : isCancelled ? (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold">
-                <Ban className="w-3.5 h-3.5 text-slate-500" />
-                <span>Job Cancelled</span>
-              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F4F4F5] dark:bg-white/[0.06] text-[#71717A] font-medium">
+                <Ban className="w-3.5 h-3.5" />
+                Cancelled
+              </span>
             ) : (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 font-semibold">
-                <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>{activeProduct?.executionTime ? `Completed in ${activeProduct.executionTime}` : 'Ready'}</span>
-              </div>
+              <span className="text-[11px] font-mono text-[#71717A]">
+                {activeProduct?.executionTime ? `${activeProduct.executionTime}` : 'Ready'}
+              </span>
             )}
 
             {!isRunning && (
               <button
                 type="button"
                 onClick={handleRerunWithWarning}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#CBD5E1] dark:border-[#1E2C52] text-[#334155] dark:text-[#CBD5E1] hover:border-brand-500 transition-colors cursor-pointer"
-                title="Run fresh backend research for this product"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 transition-colors cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Re-run Research</span>
+                <RotateCcw className="w-3.5 h-3.5 text-[#71717A]" />
+                <span>Re-run</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Reconciled Candidate Statistics Strip */}
         {(isRunning || activeResearchJob) && (
           <ExecutionTimerBadge
+            compact
             job={activeResearchJob}
             statusOverride={activeResearchJob?.status || (isRunning ? 'RUNNING' : null)}
             fallbackDurationSec={activeProduct?.research_duration_sec}
-            className="mt-4"
           />
         )}
 
-        <div className="pt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
-            <span className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] block">Total Discovered</span>
-            <span className="text-lg font-bold text-[#1C2434] dark:text-white">{researchSummary.total_discovered}</span>
-            {(researchSummary.split_added > 0 || researchSummary.fetch_failed > 0) && (
-              <span className="block text-[10px] text-[#64748B] dark:text-[#8D9CB8] mt-0.5 font-mono">
-                {researchSummary.split_added > 0 ? `+${researchSummary.split_added} split` : ''}
-                {researchSummary.split_added > 0 && researchSummary.fetch_failed > 0 ? ' • ' : ''}
-                {researchSummary.fetch_failed > 0 ? `${researchSummary.fetch_failed} fetch drop` : ''}
-              </span>
-            )}
-          </div>
-
-          <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/60">
-            <span className="text-[11px] text-emerald-700 dark:text-emerald-300 block font-semibold">Verified</span>
-            <span className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{researchSummary.verified_count}</span>
-          </div>
-
-          <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60">
-            <span className="text-[11px] text-amber-800 dark:text-amber-300 block font-semibold">Uncertain Review</span>
-            <span className="text-lg font-bold text-amber-600 dark:text-amber-400">{researchSummary.uncertain_count}</span>
-          </div>
-
-          <div className="p-3 rounded-xl bg-rose-50/60 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800/60">
-            <span className="text-[11px] text-rose-700 dark:text-rose-300 block font-semibold">Rejected</span>
-            <span className="text-lg font-bold text-rose-600 dark:text-rose-400">{researchSummary.rejected_count}</span>
-          </div>
-
-          <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52]">
-            <span className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] block">Duplicates Removed</span>
-            <span className="text-lg font-bold text-slate-600 dark:text-slate-300">{researchSummary.duplicates_removed}</span>
-          </div>
-
-          <div className="p-3 rounded-xl bg-brand-50/60 dark:bg-brand-500/15 border border-brand-200 dark:border-brand-500/30">
-            <span className="text-[11px] text-brand-700 dark:text-brand-300 block font-semibold">Selected Reference</span>
-            <span className="text-lg font-bold text-brand-600 dark:text-brand-400">{researchSummary.selected_reference}</span>
-          </div>
+        <div className="pt-2.5 border-t border-[#E4E4E7] dark:border-white/[0.08] flex flex-wrap items-center gap-4 text-xs text-[#71717A]">
+          <span>Discovered: <strong className="text-[#09090B] dark:text-white">{researchSummary.total_discovered}</strong></span>
+          <span>Verified: <strong className="text-emerald-600 dark:text-emerald-400">{researchSummary.verified_count}</strong></span>
+          <span>Uncertain: <strong className="text-amber-600 dark:text-amber-400">{researchSummary.uncertain_count}</strong></span>
+          <span>Rejected: <strong className="text-rose-600 dark:text-rose-400">{researchSummary.rejected_count}</strong></span>
+          <span>Selected: <strong className="text-[#09090B] dark:text-white">{researchSummary.selected_reference}</strong></span>
         </div>
       </div>
 
-      {/* 1B. Degraded Validation Status Banner (Always explicit when VLM is unavailable) */}
+      {/* 1B. Concise Degraded Validation Notice */}
       {isDegradedValidation && (
         <div
           data-testid="degraded-validation-banner"
-          className="tailadmin-card p-4 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-xs"
         >
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center flex-shrink-0">
-              <ShieldAlert className="w-5 h-5" />
-            </div>
-            <div className="text-xs space-y-0.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-amber-900 dark:text-amber-200">
-                  Degraded Validation Mode Active
-                </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-200/70 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200">
-                  Provider: {validationInfo?.vlm_provider || 'heuristic_offline'}
-                </span>
-              </div>
-              <p className="text-amber-800 dark:text-amber-300 leading-relaxed">
-                {degradedReason}
-              </p>
-            </div>
+          <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
+            <ShieldAlert className="w-4 h-4 flex-shrink-0" />
+            <span>Heuristic validation active ({validationInfo?.vlm_provider || 'offline'}): {degradedReason}</span>
           </div>
         </div>
       )}

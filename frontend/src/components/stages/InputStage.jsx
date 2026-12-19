@@ -9,14 +9,12 @@ import {
   Search,
   Check,
   Loader2,
-  Sparkles,
   Layers,
   Box,
   Zap,
   Wand2,
   ArrowRight,
   AlertCircle,
-  Info,
   RotateCw,
 } from 'lucide-react';
 
@@ -331,73 +329,39 @@ export default function InputStage() {
   const isScrapingWorkflow = workflowMode === 'img2img_scraped' || workflowMode === 'img23d_scraped';
 
   return (
-    <div className="max-w-5xl mx-auto p-4 md:p-6 space-y-6">
-      
-      {/* 1. Workflow Selector Strip (4 Core Workflows) */}
-      <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+    <div className="max-w-4xl mx-auto p-4 md:p-6 space-y-5">
+      {/* 1. Streamlined Mode & Workflow Bar */}
+      <div className="tailadmin-card p-4 bg-white dark:bg-[#12151D] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand-500/10 text-brand-600 dark:text-brand-400 border border-brand-500/20">
-                Phase 1: Workflow Selection
-              </span>
-              <h2 className="text-base font-bold text-[#1C2434] dark:text-white">
-                Select Production Pipeline
-              </h2>
-            </div>
-            <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] mt-1">
-              Choose between fast-track direct synthesis and autonomous web-researched pipelines.
+            <h2 className="text-sm font-semibold text-[#09090B] dark:text-white">
+              Pipeline Mode
+            </h2>
+            <p className="text-xs text-[#71717A] dark:text-[#9CA3AF]">
+              Run all workflows side-by-side or execute a single pipeline step-by-step.
             </p>
           </div>
 
-          {/* Engine Status Tag */}
-          <div className="flex items-center gap-2 text-[11px]">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Zero123++: Ready (CUDA)
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-              <span className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-pulse"></span>
-              Pixal3D: Ready (CUDA)
-            </span>
-          </div>
-        </div>
-
-        {/* Execution Mode Selector: Automated 4-Workflow Demo (Default) vs Single Workflow */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 mb-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-brand-500 text-white">
-                DEFAULT DEMO
-              </span>
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                Automated 4-Workflow Sequence
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Runs Workflow 1 → 2 → 3 → 4 sequentially and renders side-by-side comparison dashboard.
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5 bg-white dark:bg-[#131E3D] p-1 rounded-xl border border-slate-200 dark:border-slate-800 flex-shrink-0">
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F4F5] dark:bg-white/[0.06] border border-[#E4E4E7] dark:border-white/[0.08]">
             <button
               type="button"
               onClick={() => setPipelineMode('automated')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                 pipelineMode === 'automated'
-                  ? 'bg-brand-500 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-white dark:bg-[#1C1F2A] text-[#09090B] dark:text-white shadow-xs'
+                  : 'text-[#71717A] dark:text-[#9CA3AF] hover:text-[#09090B] dark:hover:text-white'
               }`}
             >
               <RotateCw className="w-3.5 h-3.5" />
-              <span>4-Workflow Demo (Default)</span>
+              <span>All Workflows</span>
             </button>
             <button
               type="button"
               onClick={() => setPipelineMode('single')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                 pipelineMode === 'single'
-                  ? 'bg-brand-500 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-white dark:bg-[#1C1F2A] text-[#09090B] dark:text-white shadow-xs'
+                  : 'text-[#71717A] dark:text-[#9CA3AF] hover:text-[#09090B] dark:hover:text-white'
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
@@ -406,242 +370,49 @@ export default function InputStage() {
           </div>
         </div>
 
-        {/* Conditional Content: Clean 4-Workflow Suite Overview vs Single Workflow Cards */}
-        {pipelineMode === 'automated' ? (
-          <div className="rounded-xl border border-brand-200 dark:border-brand-800/60 bg-brand-50/40 dark:bg-brand-950/20 p-4 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#1C2434] dark:text-white flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-brand-500" />
-                <span>Automated 4-Workflow Suite Active — Sequential Execution &amp; Side-by-Side Comparison</span>
-              </span>
-              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-brand-500/15 text-brand-600 dark:text-brand-400">
-                WF1 → WF2 → WF3 → WF4
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
-              <div className="rounded-lg bg-white dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] px-3 py-2">
-                <span className="font-bold text-indigo-600 dark:text-indigo-400">WF1 • Direct NVS</span>
-                <p className="text-[#64748B] dark:text-[#8D9CB8] mt-0.5">Uploaded photo → Zero123++ (6 angles)</p>
-              </div>
-              <div className="rounded-lg bg-white dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] px-3 py-2">
-                <span className="font-bold text-amber-600 dark:text-amber-400">WF2 • Researched NVS</span>
-                <p className="text-[#64748B] dark:text-[#8D9CB8] mt-0.5">Web research → Eligible anchor → Zero123++</p>
-              </div>
-              <div className="rounded-lg bg-white dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] px-3 py-2">
-                <span className="font-bold text-blue-600 dark:text-blue-400">WF3 • Direct 3D</span>
-                <p className="text-[#64748B] dark:text-[#8D9CB8] mt-0.5">Uploaded photo → Pixal3D GLB</p>
-              </div>
-              <div className="rounded-lg bg-white dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] px-3 py-2">
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">WF4 • Multi-View 3D</span>
-                <p className="text-[#64748B] dark:text-[#8D9CB8] mt-0.5">Researched real views → Pixal3D-MV GLB</p>
-              </div>
-            </div>
+        {pipelineMode === 'single' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-[#E4E4E7] dark:border-white/[0.08]">
+            {[
+              { mode: 'img2img_direct', icon: Wand2, title: 'Image → Image', sub: 'Direct 6-view synthesis' },
+              { mode: 'img2img_scraped', icon: Search, title: 'Research → Image', sub: 'Web search + synthesis' },
+              { mode: 'img23d_direct', icon: Zap, title: 'Image → 3D', sub: 'Direct single-view GLB' },
+              { mode: 'img23d_scraped', icon: Box, title: 'Research → 3D', sub: 'Multi-angle curated GLB' },
+            ].map((item) => {
+              const IconComp = item.icon;
+              const active = workflowMode === item.mode;
+              return (
+                <button
+                  key={item.mode}
+                  type="button"
+                  onClick={() => {
+                    setWorkflowMode(item.mode);
+                    setPipelineMode('single');
+                    updateActiveProduct({ workflowMode: item.mode, pipelineMode: 'single' });
+                  }}
+                  className={`text-left p-3 rounded-lg border transition-all cursor-pointer ${
+                    active
+                      ? 'border-brand-500 bg-brand-50/50 dark:bg-brand-500/10'
+                      : 'border-[#E4E4E7] dark:border-white/[0.08] bg-[#F8F9FB] dark:bg-[#161922] hover:border-[#D4D4D8] dark:hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <div className="flex items-center gap-1.5">
+                      <IconComp className={`w-3.5 h-3.5 ${active ? 'text-brand-500' : 'text-[#71717A]'}`} />
+                      <span className="text-xs font-semibold text-[#09090B] dark:text-white">{item.title}</span>
+                    </div>
+                    {active && <Check className="w-3.5 h-3.5 text-brand-500" />}
+                  </div>
+                  <p className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">{item.sub}</p>
+                </button>
+              );
+            })}
           </div>
-        ) : (
-          <>
-            {/* The 4 Single-Workflow Selection Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {/* Card A: Image -> Image (Without Scraping) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkflowMode('img2img_direct');
-                  setPipelineMode('single');
-                  updateActiveProduct({ workflowMode: 'img2img_direct', pipelineMode: 'single' });
-                }}
-                className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
-                  workflowMode === 'img2img_direct'
-                    ? 'border-teal-500 bg-teal-50/50 dark:bg-teal-950/20 shadow-md ring-2 ring-teal-500/20'
-                    : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-teal-400/50'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-teal-100 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
-                      Workflow A
-                    </span>
-                    {workflowMode === 'img2img_direct' && (
-                      <Check className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <div className="p-1.5 rounded-lg bg-teal-100 dark:bg-teal-900/40 text-teal-600 dark:text-teal-300">
-                      <Wand2 className="w-4 h-4" />
-                    </div>
-                    <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
-                      Image → Image
-                    </h3>
-                  </div>
-                  <span className="inline-block text-[11px] font-semibold text-teal-700 dark:text-teal-300 mb-1.5">
-                    ⚡ Without Scraping
-                  </span>
-                  <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
-                    Upload 1 photo. Generate 6 canonical viewpoints (30°, 90°, 150°, 210°, 270°, 330°) directly via Zero123++.
-                  </p>
-                </div>
-                <div className="mt-3 pt-2 border-t border-teal-200/50 dark:border-teal-900/40 text-[10px] text-teal-600 dark:text-teal-400 font-semibold flex items-center justify-between">
-                  <span>Direct NVS</span>
-                  <span>Fast Track →</span>
-                </div>
-              </button>
-
-              {/* Card B: Image -> Image (With Scraping) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkflowMode('img2img_scraped');
-                  setPipelineMode('single');
-                  updateActiveProduct({ workflowMode: 'img2img_scraped', pipelineMode: 'single' });
-                }}
-                className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
-                  workflowMode === 'img2img_scraped'
-                    ? 'border-sky-500 bg-sky-50/50 dark:bg-sky-950/20 shadow-md ring-2 ring-sky-500/20'
-                    : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-sky-400/50'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300">
-                      Workflow B
-                    </span>
-                    {workflowMode === 'img2img_scraped' && (
-                      <Check className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <div className="p-1.5 rounded-lg bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-300">
-                      <Search className="w-4 h-4" />
-                    </div>
-                    <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
-                      Image → Image
-                    </h3>
-                  </div>
-                  <span className="inline-block text-[11px] font-semibold text-sky-700 dark:text-sky-300 mb-1.5">
-                    🔍 With Web Scraping
-                  </span>
-                  <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
-                    Discover authentic product photos from web search, then pick scraped images and synthesize viewpoints for multi-angle review.
-                  </p>
-                </div>
-                <div className="mt-3 pt-2 border-t border-sky-200/50 dark:border-sky-900/40 text-[10px] text-sky-600 dark:text-sky-400 font-semibold flex items-center justify-between">
-                  <span>Researched NVS</span>
-                  <span>Autonomous →</span>
-                </div>
-              </button>
-
-              {/* Card C: Image -> 3D (Without Scraping) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkflowMode('img23d_direct');
-                  setPipelineMode('single');
-                  updateActiveProduct({ workflowMode: 'img23d_direct', pipelineMode: 'single' });
-                }}
-                className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
-                  workflowMode === 'img23d_direct'
-                    ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/20 shadow-md ring-2 ring-amber-500/20'
-                    : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-amber-400/50'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300">
-                      Workflow C
-                    </span>
-                    {workflowMode === 'img23d_direct' && (
-                      <Check className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <div className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-300">
-                      <Zap className="w-4 h-4" />
-                    </div>
-                    <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
-                      Image → 3D
-                    </h3>
-                  </div>
-                  <span className="inline-block text-[11px] font-semibold text-amber-700 dark:text-amber-300 mb-1.5">
-                    ⚡ Without Scraping
-                  </span>
-                  <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
-                    Accept 1 reference photo and generate GLB directly with Pixal3D. No web scraping delay.
-                  </p>
-                </div>
-                <div className="mt-3 pt-2 border-t border-amber-200/50 dark:border-amber-900/40 text-[10px] text-amber-600 dark:text-amber-400 font-semibold flex items-center justify-between">
-                  <span>Single-View Pixal3D Mesh</span>
-                  <span>Fast Track →</span>
-                </div>
-              </button>
-
-              {/* Card D: Image -> 3D (With Scraping) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkflowMode('img23d_scraped');
-                  setPipelineMode('single');
-                  updateActiveProduct({ workflowMode: 'img23d_scraped', pipelineMode: 'single' });
-                }}
-                className={`text-left p-4 rounded-xl border-2 transition-all flex flex-col justify-between cursor-pointer ${
-                  workflowMode === 'img23d_scraped'
-                    ? 'border-brand-500 bg-brand-50/50 dark:bg-brand-950/20 shadow-md ring-2 ring-brand-500/20'
-                    : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0F1832] hover:border-brand-400/50'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-brand-100 dark:bg-brand-900/50 text-brand-700 dark:text-brand-300">
-                      Workflow D
-                    </span>
-                    {workflowMode === 'img23d_scraped' && (
-                      <Check className="w-4 h-4 text-brand-600 dark:text-brand-400" />
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <div className="p-1.5 rounded-lg bg-brand-100 dark:bg-brand-900/40 text-brand-600 dark:text-brand-300">
-                      <Box className="w-4 h-4" />
-                    </div>
-                    <h3 className="text-xs font-bold text-[#1C2434] dark:text-white">
-                      Image → 3D
-                    </h3>
-                  </div>
-                  <span className="inline-block text-[11px] font-semibold text-brand-700 dark:text-brand-300 mb-1.5">
-                    🎯 With Web Scraping
-                  </span>
-                  <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] leading-relaxed">
-                    Discover authentic product photos from web search, curate approved views, and reconstruct a 3D GLB mesh via Pixal3D.
-                  </p>
-                </div>
-                <div className="mt-3 pt-2 border-t border-brand-200/50 dark:border-brand-900/40 text-[10px] text-brand-600 dark:text-brand-400 font-semibold flex items-center justify-between">
-                  <span>Curated Single or Multi-View</span>
-                  <span>Full Pipeline →</span>
-                </div>
-              </button>
-            </div>
-
-            {/* Selected Workflow Guidance Banner */}
-            <div className="mt-4 p-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2 text-[#1C2434] dark:text-white font-medium">
-                <Info className="w-4 h-4 text-brand-500" />
-                <span>
-                  {workflowMode === 'img2img_direct' && "Mode: Upload 1 product reference image below, then click 'Synthesize Novel Views'. Zero123++ will generate 6 canonical angles directly."}
-                  {workflowMode === 'img2img_scraped' && "Mode: Enter product query below, click 'Start Research'. Pipeline will scrape authentic web references and offer view synthesis in Stage 2."}
-                  {workflowMode === 'img23d_direct' && "Mode: Fast-track 3D! Upload 1 product reference image below and click 'Generate 3D Directly'. Skips web research and reconstructs GLB via Pixal3D."}
-                  {workflowMode === 'img23d_scraped' && "Mode: Full Research-to-3D! Enter product details, research references from web, curate single or multi-view photos, and reconstruct a GLB mesh."}
-                </span>
-              </div>
-              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 whitespace-nowrap ml-3">
-                {isScrapingWorkflow ? 'Requires Web Research' : 'Direct Execution'}
-              </span>
-            </div>
-          </>
         )}
 
-        {/* Quick Sample Presets & Isolated Pipeline Test Bar */}
-        <div className="mt-3 pt-3 border-t border-[#E2E8F0] dark:border-[#1E2C52] flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-bold text-[#64748B] dark:text-[#8D9CB8] uppercase tracking-wider mr-1">
-              ⚡ Test Presets:
-            </span>
+        {/* Compact Presets & Copy Bar */}
+        <div className="pt-2.5 border-t border-[#E4E4E7] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-[#71717A] mr-1">Presets:</span>
             <button
               type="button"
               onClick={() => loadPreset({
@@ -654,9 +425,9 @@ export default function InputStage() {
                 width: 310, height: 290, depth: 310,
                 thumbnail: '/cache/test_assets/c852_front_ref.jpg'
               })}
-              className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer"
+              className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F4F4F5] dark:bg-white/[0.06] text-[#09090B] dark:text-zinc-200 hover:bg-[#E4E4E7] dark:hover:bg-white/10 transition-colors cursor-pointer"
             >
-              🔬 Remi Centrifuge
+              Remi Centrifuge
             </button>
             <button
               type="button"
@@ -670,9 +441,9 @@ export default function InputStage() {
                 width: 180, height: 550, depth: 180,
                 thumbnail: ''
               })}
-              className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition-colors cursor-pointer"
+              className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F4F4F5] dark:bg-white/[0.06] text-[#09090B] dark:text-zinc-200 hover:bg-[#E4E4E7] dark:hover:bg-white/10 transition-colors cursor-pointer"
             >
-              🧯 Fire Extinguisher
+              Fire Extinguisher
             </button>
             <button
               type="button"
@@ -686,17 +457,14 @@ export default function InputStage() {
                 width: 360, height: 160, depth: 440,
                 thumbnail: ''
               })}
-              className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 transition-colors cursor-pointer"
+              className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F4F4F5] dark:bg-white/[0.06] text-[#09090B] dark:text-zinc-200 hover:bg-[#E4E4E7] dark:hover:bg-white/10 transition-colors cursor-pointer"
             >
-              📽️ Laser Projector
+              Laser Projector
             </button>
           </div>
 
-          {copyFromOptions.length > 0 && (
-            <div className="flex items-center gap-2">
-              <label className="text-[11px] font-bold text-[#64748B] dark:text-[#8D9CB8] whitespace-nowrap">
-                Copy Inputs From:
-              </label>
+          <div className="flex items-center gap-2">
+            {copyFromOptions.length > 0 && (
               <select
                 value=""
                 data-testid="copy-inputs-select"
@@ -705,119 +473,70 @@ export default function InputStage() {
                   if (chosen) {
                     applyCleanInputCopy(chosen);
                     if (addNotification) {
-                      addNotification(`Copied inputs from "${chosen.name || chosen.id}" safely without altering the original product.`, 'success');
+                      addNotification(`Copied inputs from "${chosen.name || chosen.id}".`, 'success');
                     }
                   }
                 }}
-                className="px-2.5 py-1.5 rounded-lg text-xs bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] text-[#1C2434] dark:text-white max-w-[220px]"
+                className="px-2.5 py-1 rounded-md text-[11px] bg-[#F4F4F5] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.08] text-[#09090B] dark:text-white max-w-[180px]"
               >
-                <option value="">Select existing product...</option>
+                <option value="">Copy inputs from...</option>
                 {copyFromOptions.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name || p.id} ({p.modelNumber || p.id})
+                    {p.name || p.id}
                   </option>
                 ))}
               </select>
-            </div>
-          )}
+            )}
 
-          <button
-            type="button"
-            onClick={initIsolatedTestProduct}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white shadow-sm transition-all hover:scale-[1.02] cursor-pointer"
-          >
-            <span>🧪 Initialize Isolated Test Product</span>
-          </button>
+            <button
+              type="button"
+              onClick={initIsolatedTestProduct}
+              className="px-2.5 py-1 rounded-md text-[11px] font-medium border border-[#E4E4E7] dark:border-white/[0.08] text-[#71717A] dark:text-[#9CA3AF] hover:text-[#09090B] dark:hover:text-white hover:bg-[#F4F4F5] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+            >
+              Test Sandbox
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Isolated Test Sandbox Banner */}
+      {/* Isolated Test Sandbox Notice */}
       {activeProduct?.is_isolated_test && (
-        <div className="tailadmin-card p-4 bg-gradient-to-r from-amber-50 via-white to-orange-50/50 dark:from-amber-950/30 dark:via-[#131E3D] dark:to-orange-950/20 border-2 border-amber-300 dark:border-amber-700/60 rounded-2xl flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center font-bold text-lg shadow-sm">
-              🧪
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-amber-950 dark:text-amber-200">
-                  Isolated Pipeline Test Product Active
-                </h3>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-200 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700">
-                  SANDBOX RUN
-                </span>
-              </div>
-              <p className="text-xs text-amber-800/80 dark:text-amber-300/80 mt-0.5">
-                Outputs are temporary and isolated from production defaults. Runs execute live from initial input with genuine stage dependencies.
-              </p>
-            </div>
-          </div>
+        <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="font-medium text-amber-800 dark:text-amber-300">
+            Sandbox mode active — temporary outputs isolated from saved products.
+          </span>
           <button
             type="button"
             onClick={() => purgeIsolatedTestProduct()}
-            className="px-3.5 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 rounded-xl hover:bg-rose-100 transition-colors cursor-pointer"
+            className="text-xs font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
           >
-            Purge Test Artifacts
+            Purge Sandbox
           </button>
         </div>
       )}
 
-      {/* 2. Main Product Input Form */}
-      <div className="tailadmin-card p-6 md:p-8 bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl shadow-xs">
-        <div className="mb-6 flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-[#1C2434] dark:text-white">
-              {pipelineMode === 'automated'
-                ? '4-Workflow Demo Product Input & Reference'
-                : isScrapingWorkflow
-                ? 'Product Research Specification'
-                : 'Direct Reference Image & Metadata'}
-            </h2>
-            <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] mt-0.5">
-              {pipelineMode === 'automated'
-                ? 'Provide your reference photo (for WF1 & WF3) and product details/SKU (for WF2 & WF4 web discovery).'
-                : isScrapingWorkflow
-                ? 'Provide search prompt or SKU so the autonomous agent can retrieve genuine product references.'
-                : 'Upload your reference image. Metadata fields below are optional for direct execution.'}
-            </p>
-          </div>
-
-          {pipelineMode !== 'automated' && !isScrapingWorkflow && (
-            <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-              ⚡ Web Scraping Bypassed
-            </span>
-          )}
+      {/* 2. Essential Product Input Form */}
+      <div className="tailadmin-card p-5 md:p-6 bg-white dark:bg-[#12151D] space-y-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-[#09090B] dark:text-white">
+            Product Details &amp; Reference
+          </h2>
+          <span className="text-[11px] font-mono text-[#71717A]">
+            {activeProduct?.id || draft.id}
+          </span>
         </div>
 
-        <div className="space-y-5">
-          {/* Direct Mode: Primary Upload Card at Top */}
+        <div className="space-y-4">
+          {/* Reference Upload */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="block text-xs font-bold text-[#1C2434] dark:text-white flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-brand-500" />
-                <span>Pick Reference Image to Perform Scraping &amp; 3D Reconstruction</span>
-              </label>
-              <span className="text-[10px] font-bold text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-950/50 px-2 py-0.5 rounded border border-brand-200 dark:border-brand-800 uppercase">
-                Required Reference
-              </span>
-            </div>
+            <label className="block text-xs font-medium text-[#09090B] dark:text-zinc-200 mb-1.5">
+              Reference Image
+            </label>
 
-            <div className="p-3 mb-2.5 rounded-xl bg-brand-50/70 dark:bg-brand-950/30 border border-brand-200/60 dark:border-brand-800/40 text-xs text-brand-900 dark:text-brand-200 flex items-start gap-2.5">
-              <Info className="w-4 h-4 text-brand-500 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold text-xs text-brand-800 dark:text-brand-300">
-                  Pick the reference image you need to perform scraping and 3D modeling
-                </p>
-                <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] mt-0.5">
-                  Upload your photo or click a Quick Test Preset below. Web scraping will search for authentic manufacturer photos, and prompt you to pick your approved reference for 3D generation.
-                </p>
-              </div>
-            </div>
-
-            <div className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-colors bg-[#F8FAFC]/50 dark:bg-[#0F1832]/60 group ${
+            <div className={`relative border border-dashed rounded-xl p-5 text-center transition-colors bg-[#F8F9FB] dark:bg-[#161922] group ${
               !isScrapingWorkflow && !draft.thumbnail
-                ? 'border-brand-400 dark:border-brand-600 bg-brand-50/10'
-                : 'border-[#CBD5E1] dark:border-[#1E2C52] hover:border-brand-500'
+                ? 'border-brand-500/60'
+                : 'border-[#D4D4D8] dark:border-white/[0.12] hover:border-brand-500'
             }`}>
               <input
                 type="file"
@@ -831,81 +550,53 @@ export default function InputStage() {
                     <img
                       src={draft.thumbnail}
                       alt="Uploaded preview"
-                      className="w-20 h-20 rounded-xl object-cover border border-[#E2E8F0] dark:border-[#1E2C52] shadow-sm"
+                      className="w-16 h-16 rounded-lg object-cover border border-[#E4E4E7] dark:border-white/10"
                     />
                     <div className="text-left">
-                      <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                        <Check className="w-4 h-4" /> Reference Image Loaded
+                      <p className="text-xs font-medium text-[#09090B] dark:text-white flex items-center gap-1.5">
+                        <Check className="w-3.5 h-3.5 text-emerald-500" /> Reference loaded
                       </p>
-                      <p className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] mt-0.5">
-                        Ready for {workflowMode === 'img2img_direct' ? 'view synthesis' : workflowMode === 'img23d_direct' ? 'direct 3D reconstruction' : 'autonomous research'}
-                      </p>
-                      <span className="inline-block mt-1 text-[10px] font-medium text-brand-600 dark:text-brand-400 underline">
-                        Click or drag new image to replace
+                      <span className="inline-block mt-0.5 text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                        Click or drop another image to replace
                       </span>
                     </div>
                   </div>
                 ) : (
-                  <>
-                    <UploadCloud className="w-9 h-9 text-[#94A3B8] dark:text-[#62718E] group-hover:text-brand-500 group-hover:scale-110 transition-all duration-200 mb-2" />
-                    <span className="text-xs font-semibold text-[#1C2434] dark:text-white">
-                      Click to upload primary reference image
-                    </span>
-                    <span className="text-[11px] text-[#64748B] dark:text-[#8D9CB8] mt-0.5">
-                      PNG, JPG, WEBP (product on neutral or clear background recommended)
-                    </span>
-                  </>
+                  <div className="flex items-center gap-3 py-1">
+                    <UploadCloud className="w-6 h-6 text-[#9CA3AF] group-hover:text-brand-500 transition-colors" />
+                    <div className="text-left">
+                      <span className="block text-xs font-medium text-[#09090B] dark:text-white">
+                        Upload product photo
+                      </span>
+                      <span className="block text-[11px] text-[#71717A]">
+                        PNG, JPG, or WEBP on a clean background
+                      </span>
+                    </div>
+                  </div>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Product Prompt / Description */}
+          {/* Search Prompt / Product Description */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="block text-xs font-semibold text-[#1C2434] dark:text-white">
-                Product Name / Query Description {isScrapingWorkflow ? '(Required for Search)' : '(Optional Metadata)'}
-              </label>
-              {isScrapingWorkflow && (
-                <span className="text-[10px] font-bold text-sky-600 uppercase">
-                  Required for web discovery
-                </span>
-              )}
-            </div>
-            <textarea
-              rows={2}
+            <label className="block text-xs font-medium text-[#09090B] dark:text-zinc-200 mb-1.5">
+              Product Name / Search Query
+            </label>
+            <input
+              type="text"
               value={draft.prompt}
               onChange={(e) => handleChange('prompt', e.target.value)}
               onBlur={() => handleBlur('prompt')}
-              placeholder={isScrapingWorkflow 
-                ? "e.g. Centrifuge 5424 R refrigerated microcentrifuge, rotary knobs, Eppendorf" 
-                : "e.g. Laboratory Benchtop Centrifuge"}
-              className="w-full px-4 py-2.5 text-xs bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl text-[#1C2434] dark:text-white placeholder-[#94A3B8] dark:placeholder-[#62718E] focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
+              placeholder="e.g. ViewSonic LS800HD laser projector white chassis"
+              className="w-full px-3.5 py-2 text-xs bg-[#F8F9FB] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.08] rounded-lg text-[#09090B] dark:text-white placeholder-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
             />
           </div>
 
-          {/* Product SKU / Record ID & Display Title */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Display Title & Model Number */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-semibold text-[#1C2434] dark:text-white">
-                  Product SKU / Code
-                </label>
-                <span className="text-[10px] font-mono text-[#64748B] dark:text-[#8D9CB8]" title="Immutable internal database record ID">
-                  ID: {activeProduct?.id || draft.id}
-                </span>
-              </div>
-              <input
-                type="text"
-                value={draft.sku}
-                onChange={(e) => handleChange('sku', e.target.value)}
-                onBlur={() => handleBlur('sku')}
-                placeholder="e.g. REM-CEN-C-852"
-                className="w-full px-4 py-2.5 text-xs bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl text-[#1C2434] dark:text-white placeholder-[#94A3B8] dark:placeholder-[#62718E] focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-[#1C2434] dark:text-white mb-1.5">
+              <label className="block text-xs font-medium text-[#09090B] dark:text-zinc-200 mb-1.5">
                 Display Title
               </label>
               <input
@@ -913,17 +604,13 @@ export default function InputStage() {
                 value={draft.name}
                 onChange={(e) => handleChange('name', e.target.value)}
                 onBlur={() => handleBlur('name')}
-                placeholder="e.g. Refrigerated Centrifuge 5424 R"
-                className="w-full px-4 py-2.5 text-xs bg-[#F8FAFC] dark:bg-[#0F1832] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-xl text-[#1C2434] dark:text-white placeholder-[#94A3B8] dark:placeholder-[#62718E] focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
+                placeholder="e.g. ViewSonic LS800HD"
+                className="w-full px-3.5 py-2 text-xs bg-[#F8F9FB] dark:bg-[#161922] border border-[#E4E4E7] dark:border-white/[0.08] rounded-lg text-[#09090B] dark:text-white placeholder-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
               />
             </div>
-          </div>
-
-          {/* Model Number & Category */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-[#1C2434] dark:text-white mb-1.5">
-                Model Number / Article Number
+              <label className="block text-xs font-medium text-[#09090B] dark:text-zinc-200 mb-1.5">
+                Model / Article Number
               </label>
               <input
                 type="text"
@@ -1023,38 +710,36 @@ export default function InputStage() {
             </div>
           )}
 
-          {/* Action Footer with Job Awareness and Dynamic Workflow Launch */}
-          <div className="pt-4 border-t border-[#E2E8F0] dark:border-[#1E2C52] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            {isProcessing || isGeneratingViews ? (
-              <div className="flex items-center gap-2 text-xs text-brand-600 dark:text-brand-400">
-                <Loader2 className="w-4 h-4 animate-spin text-brand-500" />
-                <span className="font-semibold">
-                  {isGeneratingViews ? 'Synthesizing 6 viewpoints via Zero123++...' : activeResearchJob?.current_phase || 'Researching in background'}
+          {/* Action Footer */}
+          <div className="pt-4 border-t border-[#E4E4E7] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-[#71717A] dark:text-[#9CA3AF]">
+              {(isProcessing || isGeneratingViews) ? (
+                <span className="inline-flex items-center gap-2 text-brand-500 font-medium">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  {isGeneratingViews ? 'Synthesizing views...' : activeResearchJob?.current_phase || 'Searching...'}
                 </span>
-                {activeResearchJob?.executionTime && (
-                  <span className="font-mono text-[11px] text-[#64748B] dark:text-[#8D9CB8]">({activeResearchJob.executionTime})</span>
-                )}
-              </div>
-            ) : pipelineMode === 'automated' ? (
-              <div className="text-xs text-[#64748B] dark:text-[#8D9CB8]">
-                ✨ <strong className="text-slate-800 dark:text-slate-200">Default Mode:</strong> Automated 4-Workflow Demo runs 1→2→3→4 sequentially with comparison dashboard.
-              </div>
-            ) : (
-              <div className="text-xs text-[#64748B] dark:text-[#8D9CB8]">
-                {workflowMode === 'img2img_direct' && "⚡ Ready to generate 6 viewpoints without web scraping."}
-                {workflowMode === 'img2img_scraped' && "🔍 Ready to start autonomous research & scraping."}
-                {workflowMode === 'img23d_direct' && "⚡ Ready for instant single-view Pixal3D reconstruction."}
-                {workflowMode === 'img23d_scraped' && "🎯 Ready for complete multi-view Pixal3D pipeline."}
-              </div>
-            )}
+              ) : (
+                <span>
+                  {pipelineMode === 'automated'
+                    ? 'Runs WF1–WF5 sequentially'
+                    : workflowMode === 'img2img_direct'
+                    ? 'Zero123++ novel view generation'
+                    : workflowMode === 'img2img_scraped'
+                    ? 'Web research + view synthesis'
+                    : workflowMode === 'img23d_direct'
+                    ? 'Direct single-view Pixal3D'
+                    : 'Research + multi-view Pixal3D'}
+                </span>
+              )}
+            </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setCurrentStage(6)}
-                className="px-3.5 py-2.5 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E4E4E7] dark:border-white/[0.1] text-[#09090B] dark:text-zinc-200 hover:bg-[#F4F4F5] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
-                Comparison Dashboard →
+                Dashboard
               </button>
 
               {pipelineMode === 'automated' ? (
@@ -1062,18 +747,17 @@ export default function InputStage() {
                   type="button"
                   onClick={handleAutomatedExecution}
                   disabled={isProcessing || isGeneratingViews || automatedRunState?.isRunning}
-                  className="flex items-center gap-2 px-6 py-2.5 text-xs font-bold text-white rounded-xl shadow-md bg-brand-500 hover:bg-brand-600 hover:scale-[1.01] active:scale-[0.99] transition-all shadow-brand-500/25 cursor-pointer disabled:bg-slate-400 dark:disabled:bg-slate-700"
+                  className="flex items-center gap-1.5 px-5 py-2 text-xs font-medium text-white dark:text-[#09090B] rounded-lg bg-[#09090B] hover:bg-[#27272A] dark:bg-white dark:hover:bg-[#E4E4E7] transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {automatedRunState?.isRunning ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Running Demo (Step {automatedRunState.currentStep} of 4)...</span>
+                      <span>Running ({automatedRunState.currentStep}/5)...</span>
                     </>
                   ) : (
                     <>
-                      <Sparkles className="w-4 h-4" />
-                      <span>Run All 4 Workflows (Automated Demo)</span>
-                      <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                      <span>Run All Workflows</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
                     </>
                   )}
                 </button>
@@ -1082,63 +766,19 @@ export default function InputStage() {
                   type="button"
                   onClick={handleWorkflowExecution}
                   disabled={isProcessing || isGeneratingViews}
-                  className={`flex items-center gap-2 px-6 py-2.5 text-xs font-semibold text-white rounded-xl shadow-md transition-all hover:scale-[1.01] active:scale-[0.99] disabled:bg-slate-400 dark:disabled:bg-slate-700 cursor-pointer ${
-                    workflowMode === 'img2img_direct' 
-                      ? 'bg-teal-600 hover:bg-teal-700 shadow-teal-500/25'
-                      : workflowMode === 'img2img_scraped'
-                      ? 'bg-sky-600 hover:bg-sky-700 shadow-sky-500/25'
-                      : workflowMode === 'img23d_direct'
-                      ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-500/25'
-                      : 'bg-brand-500 hover:bg-brand-600 shadow-brand-500/25'
-                  }`}
+                  className="flex items-center gap-1.5 px-5 py-2 text-xs font-medium text-white rounded-lg bg-brand-500 hover:bg-brand-600 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {isProcessing || isGeneratingViews ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Processing Pipeline...</span>
+                      <span>Running...</span>
                     </>
                   ) : (
                     <>
-                      {workflowMode === 'img2img_direct' && (
-                        <>
-                          <Wand2 className="w-3.5 h-3.5" />
-                          <span>Synthesize Novel Views (Without Scraping)</span>
-                        </>
-                      )}
-                      {workflowMode === 'img2img_scraped' && (
-                        <>
-                          <Search className="w-3.5 h-3.5" />
-                          <span>Start Research &amp; Synthesis Pipeline</span>
-                        </>
-                      )}
-                      {workflowMode === 'img23d_direct' && (
-                        <>
-                          <Zap className="w-3.5 h-3.5" />
-                          <span>Generate 3D Directly (Without Scraping)</span>
-                        </>
-                      )}
-                      {workflowMode === 'img23d_scraped' && (
-                        <>
-                          <Box className="w-3.5 h-3.5" />
-                          <span>Start Autonomous 3D Pipeline</span>
-                        </>
-                      )}
-                      <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                      <span>Start Pipeline</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
                     </>
                   )}
-                </button>
-              )}
-
-              {pipelineMode === 'single' && (
-                <button
-                  type="button"
-                  onClick={handleAutomatedExecution}
-                  disabled={isProcessing || isGeneratingViews || automatedRunState?.isRunning}
-                  className="hidden sm:flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all cursor-pointer"
-                  title="Run all 4 workflows sequentially in automated comparison mode"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-brand-500" />
-                  <span>4-Workflow Demo</span>
                 </button>
               )}
             </div>

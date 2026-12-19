@@ -298,173 +298,122 @@ export default function ComparisonDashboardStage() {
   const failedCount = outcomeSummary.failed;
 
   return (
-    <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-6">
+    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-4">
       
-      {/* 1. Top Header Banner */}
-      <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setCurrentStage(0)}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Product Input</span>
-              </button>
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand-500/10 text-brand-600 dark:text-brand-400 border border-brand-500/20">
-                Phase 6: 5-Workflow Evaluation
-              </span>
+      {/* 1. Minimalist Workspace Header */}
+      <div className="tailadmin-card px-5 py-4 bg-white dark:bg-[#12151D] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setCurrentStage(0)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Inputs</span>
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-sm font-semibold text-[#09090B] dark:text-white truncate">
+                {activeProduct?.name || 'Active Product'}
+              </h1>
+              <p className="text-[11px] font-mono text-[#71717A] dark:text-[#9CA3AF]">
+                {activeProduct?.modelNumber || activeProduct?.id}
+              </p>
             </div>
-            <h1 className="text-xl font-bold text-[#1C2434] dark:text-white">
-              Automated Five-Workflow Comparison Dashboard
-            </h1>
-            <p className="text-xs text-[#64748B] dark:text-[#8D9CB8]">
-              Comparing Image → Image (±Scraping), Image → 3D (±Scraping), and 3D → Snapshots → Multi-View 3D for <strong className="text-slate-800 dark:text-slate-200">{activeProduct?.name || 'Active Product'}</strong> ({activeProduct?.modelNumber || activeProduct?.id}).
-            </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <button
               onClick={handleDownloadReport}
-              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131E3D] hover:bg-slate-100 dark:hover:bg-[#1A284F] border border-slate-300 dark:border-slate-700 shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-              title="Download comprehensive 4-pipeline comparison audit report"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#09090B] dark:text-zinc-200 bg-white dark:bg-[#161922] hover:bg-[#F4F4F5] dark:hover:bg-white/[0.06] border border-[#E4E4E7] dark:border-white/[0.1] transition-colors cursor-pointer"
+              title="Download pipeline report"
             >
-              <FileText className="w-4 h-4 text-brand-500" />
-              <span>Download 4-Pipeline Report</span>
+              <FileText className="w-3.5 h-3.5 text-[#71717A]" />
+              <span>Report</span>
             </button>
 
             <button
               onClick={handleRunAll}
               disabled={isRunning}
-              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white transition-all shadow-md ${
-                isRunning
-                  ? 'bg-slate-400 cursor-not-allowed opacity-75'
-                  : 'bg-brand-500 hover:bg-brand-600 hover:scale-[1.02] active:scale-[0.98] shadow-brand-500/25'
-              }`}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium text-white dark:text-[#09090B] bg-[#09090B] hover:bg-[#27272A] dark:bg-white dark:hover:bg-[#E4E4E7] disabled:opacity-50 transition-colors cursor-pointer"
             >
-              <RotateCw className={`w-4 h-4 ${isRunning ? 'animate-spin' : ''}`} />
-              <span>{isRunning ? 'Running Pipelines...' : 'Run All 5 Workflows'}</span>
+              <RotateCw className={`w-3.5 h-3.5 ${isRunning ? 'animate-spin' : ''}`} />
+              <span>{isRunning ? 'Running...' : 'Run All 5'}</span>
             </button>
           </div>
         </div>
 
-        {/* Live Overall Pipeline Status Banner */}
-        <div className="mt-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E2C52]">
-          {isRunning ? (
-            <div className="p-3.5 rounded-xl bg-brand-500/10 border border-brand-500/30 flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-brand-500 text-white flex items-center justify-center font-bold text-sm">
-                  {currentStep}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-brand-600 dark:text-brand-400 uppercase tracking-wider">
-                      Executing Step {currentStep} of 5
-                    </span>
-                    <span className="w-2 h-2 rounded-full bg-brand-500 animate-ping"></span>
-                  </div>
-                  <p className="text-xs text-slate-700 dark:text-slate-300 font-medium">
-                    {currentStep === 1 && 'Running Workflow 1: Single image novel view synthesis via Zero123++ diffusion...'}
-                    {currentStep === 2 && 'Running Workflow 2: Researching web for authentic product photos & specs...'}
-                    {currentStep === 3 && 'Running Workflow 3: Direct single-view Pixal3D neural reconstruction...'}
-                    {currentStep === 4 && 'Running Workflow 4: Pixal3D multi-view sequential worker & manifold validation...'}
-                    {currentStep === 5 && 'Running Workflow 5: Auto-capturing 4 canonical 3D snapshots → Multi-View Pixal3D...'}
-                  </p>
-                </div>
-              </div>
-              <OverallElapsedTimer
-                isRunning={isRunning}
-                startedAt={startedAt}
-                totalDurationSec={totalDurationSec}
-              />
-            </div>
-          ) : backendUnreachable ? (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-rose-600 dark:text-rose-400">
-                <XCircle className="w-4 h-4 flex-shrink-0" />
-                <span>Backend Unreachable ({backendError || 'localhost:5000 connection failed'}). Execution stopped without submitting remaining jobs.</span>
-              </div>
-              <span className="font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                Succeeded: {outcomeSummary.succeeded} • Failed: {failedCount} • Paused: {outcomeSummary.paused} • Not started: {outcomeSummary.notStarted}
+        {/* Inline Status Notice (only rendered when active or outcome exists) */}
+        {(isRunning || backendUnreachable || completedCount > 0 || failedCount > 0 || outcomeSummary.paused > 0) && (
+          <div className="pt-2.5 border-t border-[#E4E4E7] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs">
+            {isRunning ? (
+              <>
+                <span className="inline-flex items-center gap-2 font-medium text-brand-600 dark:text-brand-400">
+                  <span className="w-2 h-2 rounded-full bg-brand-500 animate-ping" />
+                  <span>
+                    Step {currentStep}/5 ·{' '}
+                    {currentStep === 1 && 'Zero123++ Direct Views'}
+                    {currentStep === 2 && 'Research + Zero123++'}
+                    {currentStep === 3 && 'Single-View 3D'}
+                    {currentStep === 4 && 'Multi-View 3D'}
+                    {currentStep === 5 && '3D Snapshots → Multi-View 3D'}
+                  </span>
+                </span>
+                <OverallElapsedTimer
+                  isRunning={isRunning}
+                  startedAt={startedAt}
+                  totalDurationSec={totalDurationSec}
+                />
+              </>
+            ) : backendUnreachable ? (
+              <span className="inline-flex items-center gap-1.5 font-medium text-rose-600 dark:text-rose-400">
+                <XCircle className="w-3.5 h-3.5" />
+                <span>Backend unreachable ({backendError || 'localhost:5000'})</span>
               </span>
-            </div>
-          ) : completedCount === 4 ? (
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                <CheckCircle className="w-4 h-4" />
-                <span>All 4 workflows completed successfully! Ready for technical review.</span>
-              </div>
-              {totalDurationSec > 0 && (
-                <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                  Total Execution: {totalDurationSec}s
+            ) : (
+              <>
+                <span className="text-[#71717A] dark:text-[#9CA3AF]">
+                  <strong className="text-[#09090B] dark:text-white">{outcomeSummary.succeeded}</strong> completed
+                  {failedCount > 0 ? ` · ${failedCount} failed` : ''}
+                  {outcomeSummary.paused > 0 ? ` · ${outcomeSummary.paused} paused` : ''}
                 </span>
-              )}
-            </div>
-          ) : (failedCount > 0 || outcomeSummary.paused > 0 || completedCount > 0) ? (
-            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-600 dark:text-amber-400">
-                <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-                <span>
-                  Succeeded: {outcomeSummary.succeeded} • Failed: {failedCount} • Paused: {outcomeSummary.paused} • Not started: {outcomeSummary.notStarted}
-                </span>
-              </div>
-              {totalDurationSec > 0 && (
-                <span className="text-xs font-mono font-semibold text-amber-700 dark:text-amber-300">
-                  Elapsed: {totalDurationSec}s
-                </span>
-              )}
-            </div>
-          ) : (
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between">
-              <span>Click "Run All 5 Workflows" to execute the complete automated demo sequentially.</span>
-              <span className="font-mono text-[11px]">5 Workflows Ready</span>
-            </div>
-          )}
-        </div>
+                {totalDurationSec > 0 && (
+                  <span className="font-mono text-[11px] text-[#71717A]">
+                    Total {totalDurationSec}s
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* 2. 1-by-1 Workflow Showcase Bar (Mounts ONLY 1 Active Card / WebGL Canvas at a Time) */}
-      <div className="tailadmin-card p-3.5 bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl shadow-xs space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 flex-1">
-            {[
-              { key: 'wf1', num: 'WF1', title: 'Image → Image (Direct)', wfObj: wf1, accent: 'indigo' },
-              { key: 'wf2', num: 'WF2', title: 'Image → Image (Scraped)', wfObj: wf2, accent: 'amber' },
-              { key: 'wf3', num: 'WF3', title: 'Image → 3D (Direct)', wfObj: wf3, accent: 'blue' },
-              { key: 'wf4', num: 'WF4', title: 'Image → 3D (Multi-View)', wfObj: wf4, accent: 'emerald' },
-              { key: 'wf5', num: 'WF5', title: '3D → Snapshots → MV 3D', wfObj: wf5, accent: 'purple' },
-            ].map((item) => {
-              const st = item.wfObj?.status || 'IDLE';
-              const isSelectedTab = activeTab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  data-testid={`showcase-tab-${item.key}`}
-                  onClick={() => setManualTab(item.key)}
-                  className={`text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                    isSelectedTab
-                      ? 'border-brand-500 bg-brand-50/70 dark:bg-brand-500/15 ring-1 ring-brand-500/25 shadow-xs'
-                      : 'border-[#E2E8F0] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0B1120] hover:border-brand-400/50'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-mono font-bold text-brand-600 dark:text-brand-400">
-                        {item.num}
-                      </span>
-                      <span className="text-xs font-bold text-[#1C2434] dark:text-white truncate">
-                        {item.title}
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-mono text-[#64748B] dark:text-[#8D9CB8]">
-                      {st === 'INSUFFICIENT_VIEWS' ? 'NEEDS DECISION' : st}
-                      {item.wfObj?.durationSec > 0 ? ` • ${item.wfObj.durationSec}s` : ''}
-                    </span>
-                  </div>
+      {/* 2. Clean 5-Workflow Tabs */}
+      <div className="flex items-center gap-2">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-1.5 flex-1 p-1 rounded-xl bg-white dark:bg-[#12151D] border border-[#E4E4E7] dark:border-white/[0.08]">
+          {[
+            { key: 'wf1', num: 'WF1', title: 'Direct Views', wfObj: wf1 },
+            { key: 'wf2', num: 'WF2', title: 'Scraped Views', wfObj: wf2 },
+            { key: 'wf3', num: 'WF3', title: 'Single 3D', wfObj: wf3 },
+            { key: 'wf4', num: 'WF4', title: 'Multi-View', wfObj: wf4 },
+            { key: 'wf5', num: 'WF5', title: '3D → MV 3D', wfObj: wf5 },
+          ].map((item) => {
+            const st = item.wfObj?.status || 'IDLE';
+            const isSelectedTab = activeTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                data-testid={`showcase-tab-${item.key}`}
+                onClick={() => setManualTab(item.key)}
+                className={`text-left px-2.5 py-2 rounded-lg transition-colors cursor-pointer flex items-center justify-between gap-1.5 ${
+                  isSelectedTab
+                    ? 'bg-[#F4F4F5] dark:bg-white/[0.08] text-[#09090B] dark:text-white'
+                    : 'text-[#71717A] dark:text-[#9CA3AF] hover:text-[#09090B] dark:hover:text-white hover:bg-[#F8F9FB] dark:hover:bg-white/[0.04]'
+                }`}
+              >
+                <div className="min-w-0 flex items-center gap-1.5">
                   <span
-                    className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
+                    className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
                       st === 'COMPLETED'
                         ? 'bg-emerald-500'
                         : st === 'RUNNING'
@@ -473,88 +422,75 @@ export default function ComparisonDashboardStage() {
                         ? 'bg-amber-500'
                         : st === 'FAILED'
                         ? 'bg-rose-500'
-                        : 'bg-slate-300 dark:bg-slate-600'
+                        : 'bg-[#D4D4D8] dark:bg-zinc-600'
                     }`}
                   />
-                </button>
-              );
-            })}
-          </div>
+                  <span className="text-xs font-medium truncate">
+                    {item.num} · {item.title}
+                  </span>
+                </div>
+                {item.wfObj?.durationSec > 0 && (
+                  <span className="text-[10px] font-mono opacity-75 flex-shrink-0">
+                    {item.wfObj.durationSec}s
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-          <div className="flex items-center gap-1.5 flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => setManualTab(workflowOrder[Math.max(0, activeTabIdx - 1)])}
-              disabled={activeTabIdx <= 0}
-              className="p-2 rounded-xl border border-[#CBD5E1] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0B1120] text-[#334155] dark:text-[#CBD5E1] disabled:opacity-40 hover:border-brand-500 cursor-pointer"
-              title="Previous workflow"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="text-[11px] font-mono font-bold text-[#64748B] dark:text-[#8D9CB8] px-1">
-              {activeTabIdx + 1}/5
-            </span>
-            <button
-              type="button"
-              onClick={() => setManualTab(workflowOrder[Math.min(workflowOrder.length - 1, activeTabIdx + 1)])}
-              disabled={activeTabIdx >= workflowOrder.length - 1}
-              className="p-2 rounded-xl border border-[#CBD5E1] dark:border-[#1E2C52] bg-[#F8FAFC] dark:bg-[#0B1120] text-[#334155] dark:text-[#CBD5E1] disabled:opacity-40 hover:border-brand-500 cursor-pointer"
-              title="Next workflow"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
+        <div className="hidden sm:flex items-center gap-1 flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => setManualTab(workflowOrder[Math.max(0, activeTabIdx - 1)])}
+            disabled={activeTabIdx <= 0}
+            className="p-2 rounded-lg border border-[#E4E4E7] dark:border-white/[0.08] bg-white dark:bg-[#12151D] text-[#71717A] hover:text-[#09090B] dark:hover:text-white disabled:opacity-40 cursor-pointer"
+            title="Previous workflow"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setManualTab(workflowOrder[Math.min(workflowOrder.length - 1, activeTabIdx + 1)])}
+            disabled={activeTabIdx >= workflowOrder.length - 1}
+            className="p-2 rounded-lg border border-[#E4E4E7] dark:border-white/[0.08] bg-white dark:bg-[#12151D] text-[#71717A] hover:text-[#09090B] dark:hover:text-white disabled:opacity-40 cursor-pointer"
+            title="Next workflow"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
-      {/* Focused Single-Workflow Display (1-by-1 Showcase — zero simultaneous WebGL contexts) */}
-      <div className="space-y-6">
+      {/* Focused Single-Workflow Display (1-by-1 Showcase) */}
+      <div className="space-y-4">
 
         {/* ============================================================== */}
         {/* CARD 1: Image → Image Without Scraping                         */}
         {/* ============================================================== */}
         {activeTab === 'wf1' && (
-        <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl flex flex-col justify-between shadow-xs">
+        <div className="tailadmin-card p-5 bg-white dark:bg-[#12151D] flex flex-col justify-between">
           <div>
-            {/* Header */}
-            <div className="flex items-start justify-between gap-2 mb-3">
+            <div className="flex items-center justify-between gap-2 mb-3">
               <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
-                    WORKFLOW 1
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                    DIFFUSION ONLY
-                  </span>
-                </div>
-                <h2 className="text-base font-bold text-[#1C2434] dark:text-white">
-                  Image → Image (No Scraping)
+                <h2 className="text-sm font-semibold text-[#09090B] dark:text-white">
+                  WF1 · Image → Image (Direct)
                 </h2>
-                <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] mt-0.5">
-                  Single reference image → Zero123++ diffusion → 6 orbital viewpoints
+                <p className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                  Single photo → Zero123++ (6 angles)
                 </p>
               </div>
-
-              {/* Status Pill */}
-              <div className="flex items-center gap-2">
-                {wf1.durationSec > 0 && (
-                  <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400">
-                    {wf1.durationSec}s
-                  </span>
-                )}
-                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+              <div className="flex items-center gap-2 text-[11px] font-mono text-[#71717A]">
+                {wf1.durationSec > 0 && <span>{wf1.durationSec}s</span>}
+                <span className={`px-2 py-0.5 rounded-md font-sans font-medium border ${
                   wf1.status === 'COMPLETED'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                    ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500/20 bg-emerald-500/10'
                     : wf1.status === 'RUNNING'
-                    ? 'bg-brand-50 dark:bg-brand-950/50 text-brand-600 dark:text-brand-400 border-brand-200 dark:border-brand-800 animate-pulse'
+                    ? 'text-brand-600 dark:text-brand-400 border-brand-500/20 bg-brand-500/10'
                     : wf1.status === 'FAILED'
-                    ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                    ? 'text-rose-600 dark:text-rose-400 border-rose-500/20 bg-rose-500/10'
+                    : 'text-[#71717A] border-[#E4E4E7] dark:border-white/10'
                 }`}>
-                  {wf1.status === 'COMPLETED' && <CheckCircle className="w-3 h-3" />}
-                  {wf1.status === 'RUNNING' && <Clock className="w-3 h-3 animate-spin" />}
-                  {wf1.status === 'FAILED' && <XCircle className="w-3 h-3" />}
-                  <span>{wf1.status}</span>
+                  {wf1.status}
                 </span>
               </div>
             </div>
@@ -657,31 +593,27 @@ export default function ComparisonDashboardStage() {
             </div>
           </div>
 
-          {/* Footer Controls & Specs */}
-          <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[11px] text-slate-500">
-              <span>Web Scraping: </span><strong className="text-slate-700 dark:text-slate-300">No</strong> | 
-              <span> Model: </span><strong className="text-slate-700 dark:text-slate-300">Zero123++</strong>
-            </div>
+          {/* Footer Controls */}
+          <div className="mt-4 pt-3 border-t border-[#E4E4E7] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-mono text-[#71717A]">Zero123++</span>
             <div className="flex items-center gap-2">
               {(wf1.cleanupPreview || activeProduct?.generatedViewsCleanupPreview || wf1.status === 'COMPLETED') && (
                 <button
                   type="button"
                   onClick={() => setCleanupModalWf('wf1')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 flex items-center gap-1 cursor-pointer"
-                  title="Check finalized reference image & Before/After text/fragment cleanup"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
                 >
-                  <Scissors className="w-3 h-3" />
-                  <span>Input Cleanup</span>
+                  <Scissors className="w-3 h-3 text-[#71717A]" />
+                  <span>Cleanup</span>
                 </button>
               )}
               <button
                 onClick={() => runSingleAutomatedWorkflow('wf1', activeProduct)}
                 disabled={isRunning}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#09090B] hover:bg-[#27272A] dark:bg-white dark:hover:bg-[#E4E4E7] text-white dark:text-[#09090B] disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Play className="w-3 h-3" />
-                <span>Run Only 1</span>
+                <span>Run WF1</span>
               </button>
             </div>
           </div>
@@ -692,50 +624,31 @@ export default function ComparisonDashboardStage() {
         {/* CARD 2: Image → Image With Scraping                            */}
         {/* ============================================================== */}
         {activeTab === 'wf2' && (
-        <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl flex flex-col justify-between shadow-xs">
+        <div className="tailadmin-card p-5 bg-white dark:bg-[#12151D] flex flex-col justify-between">
           <div>
-            {/* Header */}
-            <div className="flex items-start justify-between gap-2 mb-3">
+            <div className="flex items-center justify-between gap-2 mb-3">
               <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-                    WORKFLOW 2
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                    RESEARCH + ZERO123++
-                  </span>
-                </div>
-                <h2 className="text-base font-bold text-[#1C2434] dark:text-white">
-                  Image → Image (With Scraping)
+                <h2 className="text-sm font-semibold text-[#09090B] dark:text-white">
+                  WF2 · Image → Image (Scraped)
                 </h2>
-                <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] mt-0.5">
-                  Web research → verified eligible anchor → Zero123++ 6-view synthesis
+                <p className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                  Web search anchor → Zero123++ (6 angles)
                 </p>
               </div>
-
-              {/* Status Pill */}
-              <div className="flex items-center gap-2">
-                {wf2.durationSec > 0 && (
-                  <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400">
-                    {wf2.durationSec}s
-                  </span>
-                )}
-                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+              <div className="flex items-center gap-2 text-[11px] font-mono text-[#71717A]">
+                {wf2.durationSec > 0 && <span>{wf2.durationSec}s</span>}
+                <span className={`px-2 py-0.5 rounded-md font-sans font-medium border ${
                   wf2.status === 'COMPLETED'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                    ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500/20 bg-emerald-500/10'
                     : wf2.status === 'RUNNING'
-                    ? 'bg-brand-50 dark:bg-brand-950/50 text-brand-600 dark:text-brand-400 border-brand-200 dark:border-brand-800 animate-pulse'
+                    ? 'text-brand-600 dark:text-brand-400 border-brand-500/20 bg-brand-500/10'
                     : wf2.status === 'PAUSED'
-                    ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                    : wf2.status === 'FAILED' || wf2.status === 'INTERRUPTED' || wf2.status === 'DISCONNECTED'
-                    ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                    ? 'text-amber-600 dark:text-amber-400 border-amber-500/20 bg-amber-500/10'
+                    : (wf2.status === 'FAILED' || wf2.status === 'INTERRUPTED' || wf2.status === 'DISCONNECTED')
+                    ? 'text-rose-600 dark:text-rose-400 border-rose-500/20 bg-rose-500/10'
+                    : 'text-[#71717A] border-[#E4E4E7] dark:border-white/10'
                 }`}>
-                  {wf2.status === 'COMPLETED' && <CheckCircle className="w-3 h-3" />}
-                  {wf2.status === 'RUNNING' && <Clock className="w-3 h-3 animate-spin" />}
-                  {wf2.status === 'PAUSED' && <AlertTriangle className="w-3 h-3" />}
-                  {(wf2.status === 'FAILED' || wf2.status === 'INTERRUPTED' || wf2.status === 'DISCONNECTED') && <XCircle className="w-3 h-3" />}
-                  <span>{wf2.status === 'PAUSED' ? 'PAUSED' : wf2.status}</span>
+                  {wf2.status}
                 </span>
               </div>
             </div>
@@ -924,22 +837,18 @@ export default function ComparisonDashboardStage() {
             </div>
           </div>
 
-          {/* Footer Controls & Specs */}
-          <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[11px] text-slate-500">
-              <span>Pipeline: </span><strong className="text-slate-700 dark:text-slate-300">Research → Zero123++</strong> | 
-              <span> Views: </span><strong className="text-slate-700 dark:text-slate-300">6 Novel Angles (320×320)</strong>
-            </div>
+          {/* Footer Controls */}
+          <div className="mt-4 pt-3 border-t border-[#E4E4E7] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-mono text-[#71717A]">Research → Zero123++</span>
             <div className="flex flex-wrap items-center gap-2">
               {(wf2.cleanupPreview || wf2.status === 'COMPLETED') && (
                 <button
                   type="button"
                   onClick={() => setCleanupModalWf('wf2')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 flex items-center gap-1 cursor-pointer"
-                  title="Check finalized anchor & Before/After text/fragment cleanup"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
                 >
-                  <Scissors className="w-3 h-3" />
-                  <span>Input Cleanup</span>
+                  <Scissors className="w-3 h-3 text-[#71717A]" />
+                  <span>Cleanup</span>
                 </button>
               )}
               {(hasStoredResearch || wf2.status !== 'IDLE') && (
@@ -947,20 +856,19 @@ export default function ComparisonDashboardStage() {
                   type="button"
                   data-testid="wf2-view-research-btn"
                   onClick={() => setResearchModalWf('wf2')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 transition-colors flex items-center gap-1 cursor-pointer"
-                  title="See chosen scraped anchor, inspect all scraped images, or manually pick another"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
                 >
-                  <Search className="w-3 h-3" />
-                  <span>Scraped (Chosen / Pick)</span>
+                  <Search className="w-3 h-3 text-[#71717A]" />
+                  <span>Scraped Images</span>
                 </button>
               )}
               <button
                 onClick={() => runSingleAutomatedWorkflow('wf2', activeProduct)}
                 disabled={isRunning}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#09090B] hover:bg-[#27272A] dark:bg-white dark:hover:bg-[#E4E4E7] text-white dark:text-[#09090B] disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Play className="w-3 h-3" />
-                <span>Run Only 2</span>
+                <span>Run WF2</span>
               </button>
             </div>
           </div>
@@ -971,47 +879,29 @@ export default function ComparisonDashboardStage() {
         {/* CARD 3: Image → 3D Without Scraping                            */}
         {/* ============================================================== */}
         {activeTab === 'wf3' && (
-        <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl flex flex-col justify-between shadow-xs">
+        <div className="tailadmin-card p-5 bg-white dark:bg-[#12151D] flex flex-col justify-between">
           <div>
-            {/* Header */}
-            <div className="flex items-start justify-between gap-2 mb-3">
+            <div className="flex items-center justify-between gap-2 mb-3">
               <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800">
-                    WORKFLOW 3
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                    SINGLE-VIEW 3D
-                  </span>
-                </div>
-                <h2 className="text-base font-bold text-[#1C2434] dark:text-white">
-                  Image → 3D (No Scraping)
+                <h2 className="text-sm font-semibold text-[#09090B] dark:text-white">
+                  WF3 · Image → 3D (Direct)
                 </h2>
-                <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] mt-0.5">
-                  Direct single image input → Pixal3D neural reconstruction → 3D GLB
+                <p className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                  Single photo → Pixal3D GLB
                 </p>
               </div>
-
-              {/* Status Pill */}
-              <div className="flex items-center gap-2">
-                {wf3.durationSec > 0 && (
-                  <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400">
-                    {wf3.durationSec}s
-                  </span>
-                )}
-                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+              <div className="flex items-center gap-2 text-[11px] font-mono text-[#71717A]">
+                {wf3.durationSec > 0 && <span>{wf3.durationSec}s</span>}
+                <span className={`px-2 py-0.5 rounded-md font-sans font-medium border ${
                   wf3.status === 'COMPLETED'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                    ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500/20 bg-emerald-500/10'
                     : wf3.status === 'RUNNING'
-                    ? 'bg-brand-50 dark:bg-brand-950/50 text-brand-600 dark:text-brand-400 border-brand-200 dark:border-brand-800 animate-pulse'
+                    ? 'text-brand-600 dark:text-brand-400 border-brand-500/20 bg-brand-500/10'
                     : wf3.status === 'FAILED'
-                    ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                    ? 'text-rose-600 dark:text-rose-400 border-rose-500/20 bg-rose-500/10'
+                    : 'text-[#71717A] border-[#E4E4E7] dark:border-white/10'
                 }`}>
-                  {wf3.status === 'COMPLETED' && <CheckCircle className="w-3 h-3" />}
-                  {wf3.status === 'RUNNING' && <Clock className="w-3 h-3 animate-spin" />}
-                  {wf3.status === 'FAILED' && <XCircle className="w-3 h-3" />}
-                  <span>{wf3.status}</span>
+                  {wf3.status}
                 </span>
               </div>
             </div>
@@ -1054,21 +944,18 @@ export default function ComparisonDashboardStage() {
             </div>
           </div>
 
-          {/* Footer Controls & Specs */}
-          <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
-            <div className="text-[11px] text-slate-500">
-              <span>Engine: </span><strong className="text-slate-700 dark:text-slate-300">Pixal3D (Single-View)</strong>
-            </div>
+          {/* Footer Controls */}
+          <div className="mt-4 pt-3 border-t border-[#E4E4E7] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-mono text-[#71717A]">Pixal3D Single-View</span>
             <div className="flex flex-wrap items-center gap-2">
               {(wf3.cleanupPreview || activeProduct?.directCleanupPreview || wf3.modelUrl) && (
                 <button
                   type="button"
                   onClick={() => setCleanupModalWf('wf3')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 flex items-center gap-1 cursor-pointer"
-                  title="Check finalized single-view reference & Before/After cleanup"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
                 >
-                  <Scissors className="w-3 h-3" />
-                  <span>Input Cleanup</span>
+                  <Scissors className="w-3 h-3 text-[#71717A]" />
+                  <span>Cleanup</span>
                 </button>
               )}
               {wf3.modelUrl && (
@@ -1076,18 +963,17 @@ export default function ComparisonDashboardStage() {
                   <button
                     type="button"
                     onClick={() => setCurrentStage(5)}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-brand-50 dark:bg-brand-950/50 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 flex items-center gap-1 cursor-pointer"
-                    title="Inspect 8 orthographic and corner views on the Reference Sheet"
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
                   >
-                    <Layers className="w-3 h-3" />
-                    <span>8-View Spec Sheet</span>
+                    <Layers className="w-3 h-3 text-[#71717A]" />
+                    <span>8-View Sheet</span>
                   </button>
                   <a
                     href={resolveImageUrl(wf3.modelUrl)}
                     download={sanitizeDownloadFilename(`${activeProduct?.name || 'asset'}_direct`, 'glb')}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800 flex items-center gap-1"
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1"
                   >
-                    <Download className="w-3 h-3" />
+                    <Download className="w-3 h-3 text-[#71717A]" />
                     <span>GLB</span>
                   </a>
                 </>
@@ -1095,10 +981,10 @@ export default function ComparisonDashboardStage() {
               <button
                 onClick={() => runSingleAutomatedWorkflow('wf3', activeProduct)}
                 disabled={isRunning}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#09090B] hover:bg-[#27272A] dark:bg-white dark:hover:bg-[#E4E4E7] text-white dark:text-[#09090B] disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Play className="w-3 h-3" />
-                <span>Run Only 3</span>
+                <span>Run WF3</span>
               </button>
             </div>
           </div>
@@ -1109,49 +995,31 @@ export default function ComparisonDashboardStage() {
         {/* CARD 4: Image → 3D With Scraping (Multi-View)                  */}
         {/* ============================================================== */}
         {activeTab === 'wf4' && (
-        <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl flex flex-col justify-between shadow-xs">
+        <div className="tailadmin-card p-5 bg-white dark:bg-[#12151D] flex flex-col justify-between">
           <div>
-            {/* Header */}
-            <div className="flex items-start justify-between gap-2 mb-3">
+            <div className="flex items-center justify-between gap-2 mb-3">
               <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                    WORKFLOW 4
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                    MULTI-VIEW PRODUCTION
-                  </span>
-                </div>
-                <h2 className="text-base font-bold text-[#1C2434] dark:text-white">
-                  Image → 3D (With Scraping)
+                <h2 className="text-sm font-semibold text-[#09090B] dark:text-white">
+                  WF4 · Image → 3D (Multi-View)
                 </h2>
-                <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] mt-0.5">
-                  Multi-view real reference alignment → Pixal3D sequential worker → Textured GLB
+                <p className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                  Curated views → Pixal3D-MV GLB
                 </p>
               </div>
-
-              {/* Status Pill */}
-              <div className="flex items-center gap-2">
-                {wf4.durationSec > 0 && (
-                  <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400">
-                    {wf4.durationSec}s
-                  </span>
-                )}
-                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+              <div className="flex items-center gap-2 text-[11px] font-mono text-[#71717A]">
+                {wf4.durationSec > 0 && <span>{wf4.durationSec}s</span>}
+                <span className={`px-2 py-0.5 rounded-md font-sans font-medium border ${
                   wf4.status === 'COMPLETED'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                    ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500/20 bg-emerald-500/10'
                     : wf4.status === 'RUNNING'
-                    ? 'bg-brand-50 dark:bg-brand-950/50 text-brand-600 dark:text-brand-400 border-brand-200 dark:border-brand-800 animate-pulse'
+                    ? 'text-brand-600 dark:text-brand-400 border-brand-500/20 bg-brand-500/10'
                     : wf4.status === 'INSUFFICIENT_VIEWS'
-                    ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                    ? 'text-amber-600 dark:text-amber-400 border-amber-500/20 bg-amber-500/10'
                     : wf4.status === 'FAILED'
-                    ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                    ? 'text-rose-600 dark:text-rose-400 border-rose-500/20 bg-rose-500/10'
+                    : 'text-[#71717A] border-[#E4E4E7] dark:border-white/10'
                 }`}>
-                  {wf4.status === 'COMPLETED' && <CheckCircle className="w-3 h-3" />}
-                  {wf4.status === 'RUNNING' && <Clock className="w-3 h-3 animate-spin" />}
-                  {(wf4.status === 'FAILED' || wf4.status === 'INSUFFICIENT_VIEWS') && <XCircle className="w-3 h-3" />}
-                  <span>{wf4.status === 'INSUFFICIENT_VIEWS' ? 'NEEDS DECISION' : wf4.status}</span>
+                  {wf4.status === 'INSUFFICIENT_VIEWS' ? 'NEEDS DECISION' : wf4.status}
                 </span>
               </div>
             </div>
@@ -1313,35 +1181,32 @@ export default function ComparisonDashboardStage() {
             </div>
           </div>
 
-          {/* Footer Controls & Specs */}
-          <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
-            <div className="text-[11px] text-slate-500">
-              <span>Engine: </span><strong className="text-slate-700 dark:text-slate-300">{wf4.engineUsed || 'Multi-View Pixal3D (pixal3d-mv)'}</strong>
-              {wf4.telemetry?.peak_vram_mb ? (
-                <span className="ml-2 font-mono text-[10px] text-slate-400">| Peak VRAM: {wf4.telemetry.peak_vram_mb} MB</span>
-              ) : null}
-            </div>
+          {/* Footer Controls */}
+          <div className="mt-4 pt-3 border-t border-[#E4E4E7] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-mono text-[#71717A]">
+              {wf4.engineUsed || 'Pixal3D-MV'}
+              {wf4.telemetry?.peak_vram_mb ? ` · ${wf4.telemetry.peak_vram_mb} MB` : ''}
+            </span>
             <div className="flex flex-wrap items-center gap-2">
               {availableGeneratedViews.length >= 2 && wf4.status !== 'INSUFFICIENT_VIEWS' && (
                 <button
                   type="button"
                   data-testid="wf4-toggle-gen-picker-btn"
                   onClick={() => setShowWf4GenPicker((prev) => !prev)}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
                 >
-                  <Layers className="w-3 h-3" />
-                  <span>{showWf4GenPicker ? 'View 3D Model' : 'Choose Generated Views'}</span>
+                  <Layers className="w-3 h-3 text-[#71717A]" />
+                  <span>{showWf4GenPicker ? 'View 3D Model' : 'Generated Views'}</span>
                 </button>
               )}
               {(wf4.cleanupPreview || (wf4.cleanupComparisons && wf4.cleanupComparisons.length > 0) || wf4.modelUrl || activeProduct?.modelUrl) && (
                 <button
                   type="button"
                   onClick={() => setCleanupModalWf('wf4')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 flex items-center gap-1 cursor-pointer"
-                  title="Inspect finalized multi-view inputs & Before/After cleanup per view"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
                 >
-                  <Scissors className="w-3 h-3" />
-                  <span>Input Cleanup</span>
+                  <Scissors className="w-3 h-3 text-[#71717A]" />
+                  <span>Cleanup</span>
                 </button>
               )}
               {(hasStoredResearch || wf4.status !== 'IDLE') && (
@@ -1349,30 +1214,29 @@ export default function ComparisonDashboardStage() {
                   type="button"
                   data-testid="wf4-view-research-btn"
                   onClick={() => setResearchModalWf('wf4')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1 cursor-pointer"
-                  title="See chosen scraped views, inspect all scraped images, or manually pick 2–4 views"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
                 >
-                  <Search className="w-3 h-3" />
-                  <span>Scraped (Chosen / Pick)</span>
+                  <Search className="w-3 h-3 text-[#71717A]" />
+                  <span>Scraped Views</span>
                 </button>
               )}
               {(wf4.modelUrl || activeProduct?.modelUrl) && (
                 <a
                   href={resolveImageUrl(wf4.modelUrl || activeProduct?.modelUrl)}
                   download={sanitizeDownloadFilename(`${activeProduct?.name || 'asset'}_multiview`, 'glb')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1"
                 >
-                  <Download className="w-3 h-3" />
+                  <Download className="w-3 h-3 text-[#71717A]" />
                   <span>GLB</span>
                 </a>
               )}
               <button
                 onClick={() => runSingleAutomatedWorkflow('wf4', activeProduct)}
                 disabled={isRunning}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#09090B] hover:bg-[#27272A] dark:bg-white dark:hover:bg-[#E4E4E7] text-white dark:text-[#09090B] disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Play className="w-3 h-3" />
-                <span>Run Only 4</span>
+                <span>Run WF4</span>
               </button>
             </div>
           </div>
@@ -1383,47 +1247,29 @@ export default function ComparisonDashboardStage() {
         {/* CARD 5: 3D -> Auto-Snapshots -> Multi-View 3D (No Scraping)     */}
         {/* ============================================================== */}
         {activeTab === 'wf5' && (
-        <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl flex flex-col justify-between shadow-xs">
+        <div className="tailadmin-card p-5 bg-white dark:bg-[#12151D] flex flex-col justify-between">
           <div>
-            {/* Header */}
-            <div className="flex items-start justify-between gap-2 mb-3">
+            <div className="flex items-center justify-between gap-2 mb-3">
               <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 border border-purple-200 dark:border-purple-800">
-                    WORKFLOW 5
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                    3D SNAPSHOTS → PIXAL3D-MV (NO SCRAPING)
-                  </span>
-                </div>
-                <h2 className="text-base font-bold text-[#1C2434] dark:text-white">
-                  3D → Auto-Snapshots → Multi-View 3D
+                <h2 className="text-sm font-semibold text-[#09090B] dark:text-white">
+                  WF5 · 3D → 4 Snapshots → Multi-View 3D
                 </h2>
-                <p className="text-xs text-[#64748B] dark:text-[#8D9CB8] mt-0.5">
-                  Renders 4 canonical orthogonal angles from Single-View 3D GLB → Multi-View Pixal3D reconstruction (zero web scraping)
+                <p className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                  4 orthogonal renders from Single-View 3D → Pixal3D-MV GLB
                 </p>
               </div>
-
-              {/* Status Pill */}
-              <div className="flex items-center gap-2">
-                {wf5.durationSec > 0 && (
-                  <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400">
-                    {wf5.durationSec}s
-                  </span>
-                )}
-                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+              <div className="flex items-center gap-2 text-[11px] font-mono text-[#71717A]">
+                {wf5.durationSec > 0 && <span>{wf5.durationSec}s</span>}
+                <span className={`px-2 py-0.5 rounded-md font-sans font-medium border ${
                   wf5.status === 'COMPLETED'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                    ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500/20 bg-emerald-500/10'
                     : wf5.status === 'RUNNING'
-                    ? 'bg-purple-50 dark:bg-purple-950/50 text-purple-600 dark:text-purple-400 border-purple-200 dark:border-purple-800 animate-pulse'
+                    ? 'text-brand-600 dark:text-brand-400 border-brand-500/20 bg-brand-500/10'
                     : wf5.status === 'FAILED'
-                    ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                    ? 'text-rose-600 dark:text-rose-400 border-rose-500/20 bg-rose-500/10'
+                    : 'text-[#71717A] border-[#E4E4E7] dark:border-white/10'
                 }`}>
-                  {wf5.status === 'COMPLETED' && <CheckCircle className="w-3 h-3" />}
-                  {wf5.status === 'RUNNING' && <Clock className="w-3 h-3 animate-spin" />}
-                  {wf5.status === 'FAILED' && <XCircle className="w-3 h-3" />}
-                  <span>{wf5.status || 'IDLE'}</span>
+                  {wf5.status || 'IDLE'}
                 </span>
               </div>
             </div>
@@ -1496,43 +1342,40 @@ export default function ComparisonDashboardStage() {
             )}
           </div>
 
-          {/* Footer Controls & Specs */}
-          <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[11px] text-slate-500">
-              <span>Engine: </span><strong className="text-slate-700 dark:text-slate-300">{wf5.engineUsed || 'Single-View → 4 Snapshots → Pixal3D-MV'}</strong>
-              {wf5.telemetry?.peak_vram_mb ? (
-                <span className="ml-2 font-mono text-[10px] text-slate-400">| Peak VRAM: {wf5.telemetry.peak_vram_mb} MB</span>
-              ) : null}
-            </div>
+          {/* Footer Controls */}
+          <div className="mt-4 pt-3 border-t border-[#E4E4E7] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-mono text-[#71717A]">
+              {wf5.engineUsed || '3D Snapshots → Pixal3D-MV'}
+              {wf5.telemetry?.peak_vram_mb ? ` · ${wf5.telemetry.peak_vram_mb} MB` : ''}
+            </span>
             <div className="flex flex-wrap items-center gap-2">
               {(wf5.cleanupPreview || (wf5.cleanupComparisons && wf5.cleanupComparisons.length > 0) || wf5.modelUrl || activeProduct?.wf5ModelUrl) && (
                 <button
                   type="button"
                   onClick={() => setCleanupModalWf('wf5')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 flex items-center gap-1 cursor-pointer"
-                  title="Inspect 4 snapshot inputs & Before/After cleanup per view"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
                 >
-                  <Scissors className="w-3 h-3" />
-                  <span>Input Cleanup</span>
+                  <Scissors className="w-3 h-3 text-[#71717A]" />
+                  <span>Cleanup</span>
                 </button>
               )}
               {(wf5.modelUrl || activeProduct?.wf5ModelUrl) && (
                 <a
                   href={resolveImageUrl(wf5.modelUrl || activeProduct?.wf5ModelUrl)}
                   download={sanitizeDownloadFilename(`${activeProduct?.name || 'asset'}_3d_snapshots_mv`, 'glb')}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 border border-purple-200 dark:border-purple-800 flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#F4F4F5] hover:bg-[#E4E4E7] dark:bg-white/[0.06] dark:hover:bg-white/10 text-[#09090B] dark:text-zinc-200 flex items-center gap-1"
                 >
-                  <Download className="w-3 h-3" />
+                  <Download className="w-3 h-3 text-[#71717A]" />
                   <span>GLB</span>
                 </a>
               )}
               <button
                 onClick={() => runSingleAutomatedWorkflow('wf5', activeProduct)}
                 disabled={isRunning}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#09090B] hover:bg-[#27272A] dark:bg-white dark:hover:bg-[#E4E4E7] text-white dark:text-[#09090B] disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Play className="w-3 h-3" />
-                <span>Run Only 5</span>
+                <span>Run WF5</span>
               </button>
             </div>
           </div>
@@ -1541,78 +1384,57 @@ export default function ComparisonDashboardStage() {
 
       </div>
 
-      {/* 3. Detailed Engineering Trade-off & Comparison Matrix */}
-      <div className="tailadmin-card p-5 bg-white dark:bg-[#131E3D] border border-[#E2E8F0] dark:border-[#1E2C52] rounded-2xl shadow-xs">
-        <h3 className="text-sm font-bold text-[#1C2434] dark:text-white mb-3">
-          Pipeline Comparison & Technical Trade-off Matrix
-        </h3>
-        <div className="overflow-x-auto">
+      {/* 3. Collapsible Workflow Comparison Matrix */}
+      <details className="tailadmin-card bg-white dark:bg-[#12151D] group">
+        <summary className="px-5 py-3.5 text-xs font-semibold text-[#09090B] dark:text-white cursor-pointer flex items-center justify-between list-none">
+          <span>Workflow Comparison Reference</span>
+          <ChevronRight className="w-4 h-4 text-[#71717A] transition-transform group-open:rotate-90" />
+        </summary>
+        <div className="px-5 pb-4 pt-1 border-t border-[#E4E4E7] dark:border-white/[0.08] overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="border-b border-[#E2E8F0] dark:border-[#1E2C52] text-[#64748B] dark:text-[#8D9CB8] font-bold">
-                <th className="py-2.5 px-3">Pipeline Workflow</th>
-                <th className="py-2.5 px-3">Primary Inputs</th>
-                <th className="py-2.5 px-3">External Web Dependency</th>
-                <th className="py-2.5 px-3">Output Type</th>
-                <th className="py-2.5 px-3">3D Geometric Completeness</th>
-                <th className="py-2.5 px-3">Ideal Industry Use Case</th>
+              <tr className="border-b border-[#E4E4E7] dark:border-white/[0.08] text-[#71717A] dark:text-[#9CA3AF] font-medium">
+                <th className="py-2 pr-3">Workflow</th>
+                <th className="py-2 px-3">Inputs</th>
+                <th className="py-2 px-3">Web Scraping</th>
+                <th className="py-2 pl-3">Output</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E2C52]">
-              <tr className="hover:bg-slate-50 dark:hover:bg-[#152347]">
-                <td className="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-200">
-                  1. Image → Image (No Scraping)
-                </td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">1 Reference Photo</td>
-                <td className="py-2.5 px-3 text-emerald-600 font-semibold">None (Offline Diffusion)</td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">6 Orbital 2D Images</td>
-                <td className="py-2.5 px-3 text-slate-500">N/A (Visual Plausibility)</td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Quick concept angle validation, e-commerce thumbnails</td>
+            <tbody className="divide-y divide-[#E4E4E7] dark:divide-white/[0.06]">
+              <tr>
+                <td className="py-2 pr-3 font-medium text-[#09090B] dark:text-white">WF1 · Image → Image</td>
+                <td className="py-2 px-3 text-[#71717A]">1 Photo</td>
+                <td className="py-2 px-3 text-[#71717A]">None</td>
+                <td className="py-2 pl-3 text-[#71717A]">6 Zero123++ Views</td>
               </tr>
-              <tr className="hover:bg-slate-50 dark:hover:bg-[#152347]">
-                <td className="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-200">
-                  2. Image → Image (With Scraping)
-                </td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">SKU / Brand / Image</td>
-                <td className="py-2.5 px-3 text-amber-600 font-semibold">Research + Zero123++</td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Verified Anchor + 6 Novel Views</td>
-                <td className="py-2.5 px-3 text-slate-500">N/A (Q1 Anchor + View Gate)</td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Verified reference discovery + multi-angle novel views</td>
+              <tr>
+                <td className="py-2 pr-3 font-medium text-[#09090B] dark:text-white">WF2 · Research → Image</td>
+                <td className="py-2 px-3 text-[#71717A]">Query / SKU</td>
+                <td className="py-2 px-3 text-[#71717A]">Anchor Discovery</td>
+                <td className="py-2 pl-3 text-[#71717A]">6 Zero123++ Views</td>
               </tr>
-              <tr className="hover:bg-slate-50 dark:hover:bg-[#152347]">
-                <td className="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-200">
-                  3. Image → 3D (No Scraping)
-                </td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">1 Reference Photo</td>
-                <td className="py-2.5 px-3 text-emerald-600 font-semibold">None (Direct Fast Track)</td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">3D GLB (Single-View DiT)</td>
-                <td className="py-2.5 px-3 text-amber-600">Plausible posterior inference</td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Fast 3D mockup, single photo archival, prototyping</td>
+              <tr>
+                <td className="py-2 pr-3 font-medium text-[#09090B] dark:text-white">WF3 · Image → 3D</td>
+                <td className="py-2 px-3 text-[#71717A]">1 Photo</td>
+                <td className="py-2 px-3 text-[#71717A]">None</td>
+                <td className="py-2 pl-3 text-[#71717A]">Single-View Pixal3D GLB</td>
               </tr>
-              <tr className="hover:bg-slate-50 dark:hover:bg-[#152347]">
-                <td className="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-200">
-                  4. Image → 3D (With Scraping)
-                </td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Multi-Angle Approved Real Photos (2+)</td>
-                <td className="py-2.5 px-3 text-amber-600 font-semibold">Active Web Harvester</td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Textured Multi-View GLB</td>
-                <td className="py-2.5 px-3 text-emerald-600 font-semibold">Multi-view geometry + measured mesh QA</td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Multi-angle reference reconstruction (inspect mesh topology before CAD/print)</td>
+              <tr>
+                <td className="py-2 pr-3 font-medium text-[#09090B] dark:text-white">WF4 · Multi-View 3D</td>
+                <td className="py-2 px-3 text-[#71717A]">2–4 Distinct Views</td>
+                <td className="py-2 px-3 text-[#71717A]">Web / Generated</td>
+                <td className="py-2 pl-3 text-[#71717A]">Pixal3D-MV GLB</td>
               </tr>
-              <tr className="hover:bg-slate-50 dark:hover:bg-[#152347]">
-                <td className="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-200">
-                  5. 3D → Snapshots → Multi-View 3D
-                </td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Base 3D GLB → 4 Orthogonal Snapshots</td>
-                <td className="py-2.5 px-3 text-emerald-600 font-semibold">None (Self-Contained 3D Loop)</td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Re-projected Multi-View GLB</td>
-                <td className="py-2.5 px-3 text-purple-600 font-semibold">Exact 0°/90°/180°/270° camera poses</td>
-                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Offline multi-view re-projection without external web photos</td>
+              <tr>
+                <td className="py-2 pr-3 font-medium text-[#09090B] dark:text-white">WF5 · 3D → Snapshots → 3D</td>
+                <td className="py-2 px-3 text-[#71717A]">Base 3D GLB</td>
+                <td className="py-2 px-3 text-[#71717A]">None</td>
+                <td className="py-2 pl-3 text-[#71717A]">4 Orthogonal Snapshots → Pixal3D-MV GLB</td>
               </tr>
             </tbody>
           </table>
         </div>
-      </div>
+      </details>
 
       {/* Lightbox / Zoom Modal for inspection */}
       {selectedZoomImage && (

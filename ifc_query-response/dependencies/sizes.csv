@@ -1,0 +1,136 @@
+Group,Dependency,Version or tag,Download bytes,Installed logical bytes,Basis
+Runtime,Ollama container,ollama/ollama:latest,3478698053,,Docker Hub Linux amd64 image
+Runtime,Qwen3,qwen3:4b-instruct,2497293803,2497293803,Measured model blobs
+Runtime,Embedding model,mxbai-embed-large:latest,669615493,669615493,Measured additional model blobs
+Runtime,PostgreSQL and pgvector,pgvector/pgvector:pg16,170781957,,Docker Hub Linux amd64 image
+Runtime,CastorIQ,2a65f153576a895bb58f2abcadfd747ae0deba32,121432913,16681161,Archive and selected source files including sample
+Runtime,Python,3.12.16,22439526,64463050,Approximate download from uv log and measured interpreter files
+Runtime,uv,0.13.16,16222010,33892656,PyPI wheel and extracted executable
+Runtime,Docker Desktop,User prerequisite,,,Already installed separately
+Transitive,aiohappyeyeballs,2.6.1,15265,41353,uv.lock compatible wheel
+Transitive,aiohttp,3.13.3,455407,1456110,uv.lock compatible wheel
+Transitive,aiosignal,1.4.0,7490,17368,uv.lock compatible wheel
+Transitive,annotated-types,0.7.0,13643,37233,uv.lock compatible wheel
+CastorIQ direct,anthropic,0.99.0,700564,2320070,uv.lock compatible wheel
+Transitive,anyio,4.12.1,113592,457644,uv.lock compatible wheel
+Transitive,asgiref,3.11.1,24345,74565,uv.lock compatible wheel
+Transitive,attrs,25.4.0,67615,233468,uv.lock compatible wheel
+Transitive,autobahn,25.12.2,2157007,6711164,uv.lock compatible wheel
+Transitive,automat,25.4.16,42842,204607,uv.lock compatible wheel
+Transitive,cbor2,5.8.0,69817,246755,uv.lock compatible wheel
+Transitive,certifi,2026.1.4,152900,279204,uv.lock compatible wheel
+Transitive,cffi,2.0.0,183557,563560,uv.lock compatible wheel
+CastorIQ direct,channels,4.3.2,31313,86762,uv.lock compatible wheel
+Transitive,charset-normalizer,3.4.4,107131,371294,uv.lock compatible wheel
+Transitive,colorama,0.4.6,25335,77847,uv.lock compatible wheel
+Transitive,constantly,23.10.4,13547,58460,uv.lock compatible wheel
+CastorIQ direct,crispy-bootstrap5,2026.3,24770,40997,uv.lock compatible wheel
+CastorIQ direct,cryptography,46.0.5,3480909,9582253,uv.lock compatible wheel
+Transitive,daphne,4.2.1,29015,133266,uv.lock compatible wheel
+Transitive,dataclasses-json,0.6.7,28686,92913,uv.lock compatible wheel
+Transitive,distro,1.9.0,20277,116861,uv.lock compatible wheel
+CastorIQ direct,django,5.2.11,8291375,23394506,uv.lock compatible wheel
+CastorIQ direct,django-axes,8.3.1,74213,200227,uv.lock compatible wheel
+CastorIQ direct,django-crispy-forms,2.6,31479,128675,uv.lock compatible wheel
+CastorIQ direct,django-ratelimit,4.1.0,11608,38467,uv.lock compatible wheel
+CastorIQ direct,django-solo,2.5.1,16882,35391,uv.lock compatible wheel
+CastorIQ direct,djangorestframework,3.16.1,1080442,3220051,uv.lock compatible wheel
+Transitive,docstring-parser,0.18.0,22484,73626,uv.lock compatible wheel
+CastorIQ direct,docx2txt,0.9,4025,6363,uv.lock compatible wheel
+IFC Desk,duckdb,1.4.4,12267343,35953729,PyPI wheel
+Transitive,et-xmlfile,2.0.0,18059,59385,uv.lock compatible wheel
+CastorIQ direct,factory-boy,3.3.3,37036,121254,uv.lock compatible wheel
+Transitive,faker,40.11.0,1989457,8889016,uv.lock compatible wheel
+Transitive,frozenlist,1.8.0,44591,110384,uv.lock compatible wheel
+Transitive,gitdb,4.0.12,62794,181222,uv.lock compatible wheel
+CastorIQ direct,gitpython,3.1.46,208620,692463,uv.lock compatible wheel
+Transitive,greenlet,3.3.1,227156,632150,uv.lock compatible wheel
+CastorIQ direct,groq,0.37.1,137494,523312,uv.lock compatible wheel
+Transitive,h11,0.16.0,37515,104105,uv.lock compatible wheel
+Transitive,httpcore,1.0.9,78784,288194,uv.lock compatible wheel
+CastorIQ direct,httpx,0.28.1,73517,342662,uv.lock compatible wheel
+Transitive,httpx-sse,0.4.3,8960,20376,uv.lock compatible wheel
+Transitive,hyperlink,21.0.0,74638,206828,uv.lock compatible wheel
+Transitive,idna,3.11,71008,354242,uv.lock compatible wheel
+CastorIQ direct,ifcopenshell,0.8.4.post1,24423977,81393709,uv.lock compatible wheel
+Transitive,incremental,24.11.0,21109,144072,uv.lock compatible wheel
+Transitive,iniconfig,2.3.0,7484,18515,uv.lock compatible wheel
+Transitive,isodate,0.7.2,22320,63307,uv.lock compatible wheel
+Transitive,jiter,0.14.0,201603,542818,uv.lock compatible wheel
+Transitive,jsonpatch,1.33,12898,40617,uv.lock compatible wheel
+Transitive,jsonpointer,3.0.0,7595,17211,uv.lock compatible wheel
+CastorIQ direct,langchain,1.2.8,108986,445229,uv.lock compatible wheel
+CastorIQ direct,langchain-anthropic,1.4.3,50389,215059,uv.lock compatible wheel
+Transitive,langchain-classic,1.0.1,1040666,2521197,uv.lock compatible wheel
+CastorIQ direct,langchain-community,0.4.1,2533285,9179346,uv.lock compatible wheel
+Transitive,langchain-core,1.3.3,543857,2340393,uv.lock compatible wheel
+CastorIQ direct,langchain-groq,1.1.2,19450,77341,uv.lock compatible wheel
+CastorIQ direct,langchain-ollama,1.0.1,29207,106021,uv.lock compatible wheel
+Transitive,langchain-protocol,0.0.15,6982,21823,uv.lock compatible wheel
+CastorIQ direct,langchain-text-splitters,1.1.0,34182,123091,uv.lock compatible wheel
+CastorIQ direct,langgraph,1.0.7,157353,655978,uv.lock compatible wheel
+Transitive,langgraph-checkpoint,4.0.0,46329,177643,uv.lock compatible wheel
+Transitive,langgraph-prebuilt,1.0.7,35324,131781,uv.lock compatible wheel
+Transitive,langgraph-sdk,0.3.3,67021,369668,uv.lock compatible wheel
+Transitive,langsmith,0.6.8,319165,1403109,uv.lock compatible wheel
+Transitive,lark,1.3.1,113151,358152,uv.lock compatible wheel
+Transitive,lxml,6.0.2,4011793,9056554,uv.lock compatible wheel
+CastorIQ direct,markdown,3.10.2,108180,380521,uv.lock compatible wheel
+Transitive,marshmallow,3.26.2,50964,198036,uv.lock compatible wheel
+Transitive,msgpack,1.1.2,72708,184689,uv.lock compatible wheel
+Transitive,multidict,6.7.1,46053,132179,uv.lock compatible wheel
+Transitive,mypy-extensions,1.1.0,4963,10742,uv.lock compatible wheel
+Transitive,numpy,2.4.2,12314210,40986198,uv.lock compatible wheel
+CastorIQ direct,ollama,0.6.1,14354,65572,uv.lock compatible wheel
+CastorIQ direct,openpyxl,3.1.5,250910,864018,uv.lock compatible wheel
+Transitive,orjson,3.11.7,125007,303774,uv.lock compatible wheel
+Transitive,ormsgpack,1.12.2,117462,228621,uv.lock compatible wheel
+Transitive,packaging,26.0,74366,277089,uv.lock compatible wheel
+CastorIQ direct,pgvector,0.4.2,27441,68693,uv.lock compatible wheel
+CastorIQ direct,pillow,12.1.1,7033367,14608135,uv.lock compatible wheel
+Transitive,pluggy,1.6.0,20538,65997,uv.lock compatible wheel
+Transitive,propcache,0.4.1,41655,100420,uv.lock compatible wheel
+CastorIQ direct,psycopg,3.3.2,212774,731868,uv.lock compatible wheel
+Transitive,psycopg-binary,3.3.2,3537494,14021386,uv.lock compatible wheel
+Transitive,py-ubjson,0.16.1,50316,54605,uv.lock source archive
+Transitive,pyasn1,0.6.2,83371,382019,uv.lock compatible wheel
+Transitive,pyasn1-modules,0.4.2,181259,734983,uv.lock compatible wheel
+Transitive,pycparser,3.0,48172,203921,uv.lock compatible wheel
+CastorIQ direct,pydantic,2.12.5,463580,1851636,uv.lock compatible wheel
+Transitive,pydantic-core,2.41.5,2020145,5656933,uv.lock compatible wheel
+Transitive,pydantic-settings,2.12.0,51880,191528,uv.lock compatible wheel
+Transitive,pygments,2.19.2,1225217,4542685,uv.lock compatible wheel
+CastorIQ direct,pymupdf,1.27.2.2,19238032,48401939,uv.lock compatible wheel
+Transitive,pyopenssl,25.3.0,57268,233049,uv.lock compatible wheel
+CastorIQ direct,pypdf,6.6.2,329132,1417868,uv.lock compatible wheel
+CastorIQ direct,pytest,9.0.2,374801,1425661,uv.lock compatible wheel
+CastorIQ direct,pytest-django,4.11.1,25281,77515,uv.lock compatible wheel
+Transitive,python-dateutil,2.9.0.post0,229892,441783,uv.lock compatible wheel
+CastorIQ direct,python-docx,1.2.0,252987,1551478,uv.lock compatible wheel
+CastorIQ direct,python-dotenv,1.2.1,21230,105829,uv.lock compatible wheel
+Transitive,pyyaml,6.0.3,154003,478443,uv.lock compatible wheel
+Transitive,requests,2.32.5,64738,204466,uv.lock compatible wheel
+Transitive,requests-toolbelt,1.0.0,54481,146095,uv.lock compatible wheel
+CastorIQ direct,sentry-sdk,2.59.0,468432,1714711,uv.lock compatible wheel
+Transitive,service-identity,24.2.0,11364,31321,uv.lock compatible wheel
+Transitive,shapely,2.1.2,1722861,5098030,uv.lock compatible wheel
+Transitive,six,1.17.0,11050,38145,uv.lock compatible wheel
+Transitive,smmap,5.0.2,24303,69306,uv.lock compatible wheel
+Transitive,sniffio,1.3.1,10235,23097,uv.lock compatible wheel
+Transitive,sqlalchemy,2.0.46,2140078,8808487,uv.lock compatible wheel
+Transitive,sqlparse,0.5.5,46138,194630,uv.lock compatible wheel
+Transitive,tenacity,9.1.2,28248,83460,uv.lock compatible wheel
+Transitive,twisted,25.5.0,3204767,13309745,uv.lock compatible wheel
+Transitive,txaio,25.12.2,31208,76337,uv.lock compatible wheel
+Transitive,typing-extensions,4.15.0,44614,178331,uv.lock compatible wheel
+Transitive,typing-inspect,0.9.0,8827,31617,uv.lock compatible wheel
+Transitive,typing-inspection,0.4.2,14611,53810,uv.lock compatible wheel
+Transitive,tzdata,2025.3,348521,584606,uv.lock compatible wheel
+Transitive,ujson,5.11.0,43859,90369,uv.lock compatible wheel
+Transitive,urllib3,2.6.3,131584,433635,uv.lock compatible wheel
+Transitive,uuid-utils,0.14.0,182566,408904,uv.lock compatible wheel
+CastorIQ direct,whitenoise,6.12.0,20302,54826,uv.lock compatible wheel
+Transitive,xxhash,3.6.0,31534,79152,uv.lock compatible wheel
+Transitive,yarl,1.22.0,87213,269361,uv.lock compatible wheel
+Transitive,zope-interface,8.2,212444,979817,uv.lock compatible wheel
+Transitive,zstandard,0.25.0,506276,1377519,uv.lock compatible wheel

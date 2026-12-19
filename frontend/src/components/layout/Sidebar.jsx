@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useProducts } from '../../context/productContextCore';
-import { Plus, CheckCircle, XCircle, Clock, Image as ImageIcon, Sparkles, Box, Trash2 } from 'lucide-react';
+import { Plus, Box, Trash2 } from 'lucide-react';
 
 import { resolveAssetUrl } from '../../utils/urlUtils';
 import { POLLING_ACTIVE_STATUSES } from '../../utils/automatedRunner';
@@ -119,52 +119,54 @@ export default function Sidebar() {
   });
 
   return (
-    <aside className="w-80 flex-shrink-0 bg-white border-r border-[#E2E8F0] dark:bg-[#0E172E] dark:border-[#1E2C52] flex flex-col h-[calc(100vh-4rem)] transition-colors">
+    <aside className="w-64 lg:w-72 flex-shrink-0 bg-white border-r border-[#E4E4E7] dark:bg-[#0E1016] dark:border-white/[0.08] flex flex-col h-screen transition-colors">
       {/* Top Action Bar */}
-      <div className="p-4 border-b border-[#E2E8F0] dark:border-[#1E2C52] flex items-center justify-between">
+      <div className="h-14 px-4 border-b border-[#E4E4E7] dark:border-white/[0.08] flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-[#64748B] dark:text-[#8D9CB8]">
-            PRODUCTS
+          <span className="text-xs font-semibold text-[#52525B] dark:text-[#D4D4D8]">
+            Products
           </span>
-          <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-[#F1F5F9] dark:bg-[#131E3D] text-[#1C2434] dark:text-white border border-[#E2E8F0] dark:border-[#1E2C52]">
+          <span className="px-1.5 py-0.5 text-[11px] font-medium rounded-md bg-[#F4F4F5] dark:bg-white/[0.06] text-[#71717A] dark:text-[#9CA3AF]">
             {uniqueProducts.length}
           </span>
         </div>
 
         <button
           onClick={createNewProduct}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-brand-500 hover:bg-brand-600 rounded-xl shadow-sm shadow-brand-500/30 transition-all hover:scale-[1.02] active:scale-[0.98]"
+          className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white dark:text-[#09090B] bg-[#09090B] hover:bg-[#27272A] dark:bg-white dark:hover:bg-[#E4E4E7] rounded-lg transition-colors cursor-pointer"
         >
-          <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+          <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
           <span>New</span>
         </button>
       </div>
 
       {/* Product Queue List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+      <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
         {filteredProducts.map((product) => {
           const isActive = product.id === activeProductId;
           const displayImg = getDisplayImage(product);
           const timing = getFinalTiming(product);
+          const isResActive = researchJobs[product.id] && POLLING_ACTIVE_STATUSES.has(String(researchJobs[product.id].status || '').toUpperCase());
+          const isRecActive = reconstructionJobs[product.id] && POLLING_ACTIVE_STATUSES.has(String(reconstructionJobs[product.id].status || '').toUpperCase());
 
           return (
             <div
               key={product.id}
               onClick={() => selectProduct(product.id)}
-              className={`group relative p-3 rounded-2xl cursor-pointer transition-all border ${
+              className={`group relative px-2.5 py-2.5 rounded-lg cursor-pointer transition-colors ${
                 isActive
-                  ? 'bg-brand-50/60 dark:bg-brand-500/15 border-brand-500/50 shadow-xs'
-                  : 'bg-white dark:bg-[#131E3D]/60 hover:bg-[#F8FAFC] dark:hover:bg-[#131E3D] border-[#E2E8F0] dark:border-[#1E2C52]'
+                  ? 'bg-[#F4F4F5] dark:bg-white/[0.08]'
+                  : 'hover:bg-[#F8F9FB] dark:hover:bg-white/[0.04]'
               }`}
             >
-              <div className="flex items-start gap-3">
-                {/* Product Thumbnail / Reference Display Image */}
-                <div className="w-12 h-12 rounded-xl bg-[#F1F5F9] dark:bg-[#0F1832] overflow-hidden flex-shrink-0 border border-[#CBD5E1]/60 dark:border-[#1E2C52] flex items-center justify-center relative">
+              <div className="flex items-center gap-2.5">
+                {/* Product Thumbnail */}
+                <div className="w-9 h-9 rounded-lg bg-[#F4F4F5] dark:bg-[#161922] overflow-hidden flex-shrink-0 border border-[#E4E4E7] dark:border-white/[0.08] flex items-center justify-center relative">
                   {displayImg ? (
                     <img
                       src={displayImg}
                       alt={product.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      className="w-full h-full object-cover"
                       onError={(e) => {
                         e.currentTarget.style.display = 'none';
                         const fallback = e.currentTarget.parentElement?.querySelector('.fallback-box-icon');
@@ -172,104 +174,63 @@ export default function Sidebar() {
                       }}
                     />
                   ) : null}
-                  <Box className={`w-6 h-6 text-[#94A3B8] fallback-box-icon ${displayImg ? 'hidden' : 'block'}`} />
+                  <Box className={`w-4 h-4 text-[#9CA3AF] fallback-box-icon ${displayImg ? 'hidden' : 'block'}`} />
                 </div>
 
-                {/* Info & Metrics */}
+                {/* Info */}
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-1 mb-1">
-                    <h2 className="text-xs font-semibold text-[#1C2434] dark:text-white truncate" title={product.name || 'Untitled Product'}>
+                  <div className="flex items-center justify-between gap-1">
+                    <h2 className="text-xs font-medium text-[#09090B] dark:text-[#FAFAFA] truncate" title={product.name || 'Untitled Product'}>
                       {product.name || 'Untitled Product'}
                     </h2>
                     <button
                       type="button"
-                      title="Delete product and assets"
+                      title="Delete product"
                       onClick={(e) => {
                         e.stopPropagation();
                         setProductToDelete(product);
                       }}
-                      className="flex-shrink-0 p-1 rounded-lg transition-all opacity-0 group-hover:opacity-100 text-[#94A3B8] hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      className="flex-shrink-0 p-1 rounded opacity-0 group-hover:opacity-100 text-[#9CA3AF] hover:text-rose-500 transition-opacity cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3 h-3" />
                     </button>
                   </div>
 
-                  {/* Status Pill */}
-                  <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                    {/* Active Research Job Status */}
-                    {researchJobs[product.id] && POLLING_ACTIVE_STATUSES.has(String(researchJobs[product.id].status || '').toUpperCase()) ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-50 dark:bg-brand-950/50 text-brand-600 dark:text-brand-400 border border-brand-200 dark:border-brand-800">
-                        <Clock className="w-2.5 h-2.5 animate-spin" />
-                        {researchJobs[product.id].status === 'CANCELLING'
-                          ? 'CANCELLING...'
-                          : researchJobs[product.id].status === 'RUNNING'
-                          ? `RESEARCH ${Math.round((researchJobs[product.id].progress || 0) * 100)}%`
-                          : 'RESEARCH QUEUED'}
+                  <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isResActive || isRecActive
+                            ? 'bg-amber-500 animate-pulse'
+                            : product.modelUrl
+                            ? 'bg-emerald-500'
+                            : product.status === 'DROPPED'
+                            ? 'bg-rose-500'
+                            : 'bg-[#A1A1AA]'
+                        }`}
+                      />
+                      <span>
+                        {isResActive
+                          ? `Searching ${Math.round((researchJobs[product.id].progress || 0) * 100)}%`
+                          : isRecActive
+                          ? 'Building 3D'
+                          : product.modelUrl
+                          ? '3D Ready'
+                          : product.status === 'APPROVED'
+                          ? 'Approved'
+                          : product.status === 'DROPPED'
+                          ? 'Dropped'
+                          : 'Draft'}
                       </span>
-                    ) : reconstructionJobs[product.id] && POLLING_ACTIVE_STATUSES.has(String(reconstructionJobs[product.id].status || '').toUpperCase()) ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-                        <Sparkles className="w-2.5 h-2.5 animate-spin" />
-                        {reconstructionJobs[product.id].status === 'CANCELLING'
-                          ? '3D CANCELLING...'
-                          : (reconstructionJobs[product.id].status === 'RECONSTRUCTING' || reconstructionJobs[product.id].status === 'RUNNING')
-                          ? '3D RECONSTRUCTING'
-                          : `3D QUEUED (#${reconstructionJobs[product.id].queue_position || 1})`}
-                      </span>
-                    ) : product.modelUrl ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                        <CheckCircle className="w-2.5 h-2.5" />
-                        3D READY
-                      </span>
-                    ) : product.status === 'APPROVED' ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                        <CheckCircle className="w-2.5 h-2.5" />
-                        APPROVED
-                      </span>
-                    ) : product.status === 'DROPPED' ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800">
-                        <XCircle className="w-2.5 h-2.5" />
-                        DROPPED
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F1F5F9] dark:bg-[#131E3D] text-[#64748B] dark:text-[#8D9CB8] border border-[#CBD5E1] dark:border-[#1E2C52]">
-                        <Clock className="w-2.5 h-2.5" />
-                        {product.status || 'DRAFT'}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Telemetry row */}
-                  <div className="flex items-center gap-3 text-[11px] text-[#64748B] dark:text-[#8D9CB8]">
-                    <span className="flex items-center gap-1" title="Candidate Reference Count">
-                      <ImageIcon className="w-3 h-3 text-[#94A3B8] dark:text-[#62718E]" />
-                      @{product.imagesCount || 0}
                     </span>
-                    <span 
-                      className="flex items-center gap-1 font-medium cursor-help"
-                      title={timing.tooltip}
-                    >
-                      <Clock className="w-3 h-3 text-[#94A3B8] dark:text-[#62718E]" />
-                      <span>{timing.display}</span>
-                      {timing.badge && (
-                        <span className="text-[9px] px-1 py-0.2 rounded font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
-                          {timing.badge}
-                        </span>
-                      )}
-                    </span>
-                    {product.confidenceScore > 0 && (
-                      <span className="flex items-center gap-1 text-brand-600 dark:text-brand-400 font-semibold">
-                        <Sparkles className="w-3 h-3" />
-                        {Math.round(product.confidenceScore * 100)}%
+                    {parseFloat(timing.display) > 0 && (
+                      <span className="font-mono text-[10px] opacity-75" title={timing.tooltip}>
+                        · {timing.display}
                       </span>
                     )}
                   </div>
                 </div>
               </div>
-
-              {/* Active selection bar indicator */}
-              {isActive && (
-                <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-brand-500 rounded-r-md"></div>
-              )}
             </div>
           );
         })}
